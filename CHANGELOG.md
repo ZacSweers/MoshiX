@@ -4,7 +4,10 @@ Changelog
 **Unreleased**
 --------------
 
-- [moshi-ir] Fix crashes when generating regular and sealed adapters with Kotlin `2.5.0` previews.
+- Build against Kotlin `2.5.0`.
+
+- [moshi-ir] Fix crashes when generating regular and sealed adapters with Kotlin `2.5.0`.
+- Raise min Kotlin version to 2.2.
 
 0.38.0
 ------
