@@ -1,16 +1,9 @@
 Releasing
 =========
 
-1. Update the `CHANGELOG.md` for the impending release.
-2. Run `./release.sh`. This will:
-    - Automatically determine the new version from CHANGELOG.md
-    - Update all `gradle.properties` files with the release version
-    - Commit and tag the release
-    - Run `./publish.sh`
-    - Update to the next SNAPSHOT version
-    - Commit and push everything
+1. Add the release notes under `Unreleased` in `CHANGELOG.md` and commit them.
+2. From a clean, up-to-date `main`, authenticate with `gh auth login` and run `./release.sh` for a patch release. You can also pass an explicit version, `--minor`, or `--major`.
 
-The script accepts an optional version type argument:
-- `./release.sh` - defaults to `--patch` (e.g., 0.34.2 -> 0.34.3)
-- `./release.sh --minor` - bumps minor version (e.g., 0.34.2 -> 0.35.0)
-- `./release.sh --major` - bumps major version (e.g., 0.34.2 -> 1.0.0)
+The script dates the changelog entry, tags and publishes the release, then sets the next minor snapshot version. It pushes both commits and the tag, then creates a GitHub Release with the changelog entry and GitHub’s generated notes.
+
+The script credits GitHub users who authored commits since the previous stable release. It skips the repository owner and bot accounts, preserves existing contributor credits, and uses @mentions in the GitHub Release.
