@@ -28,6 +28,7 @@ import org.jetbrains.kotlin.backend.common.lower.irNot
 import org.jetbrains.kotlin.backend.common.lower.irThrow
 import org.jetbrains.kotlin.descriptors.ClassKind
 import org.jetbrains.kotlin.descriptors.DescriptorVisibilities
+import org.jetbrains.kotlin.descriptors.InlineClassRepresentation
 import org.jetbrains.kotlin.descriptors.Modality
 import org.jetbrains.kotlin.ir.builders.IrBuilderWithScope
 import org.jetbrains.kotlin.ir.builders.declarations.addField
@@ -69,11 +70,17 @@ import org.jetbrains.kotlin.ir.declarations.IrValueParameter
 import org.jetbrains.kotlin.ir.declarations.IrVariable
 import org.jetbrains.kotlin.ir.expressions.addArgument
 import org.jetbrains.kotlin.ir.symbols.IrConstructorSymbol
+import org.jetbrains.kotlin.ir.symbols.IrSimpleFunctionSymbol
+import org.jetbrains.kotlin.ir.symbols.IrTypeParameterSymbol
 import org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI
+import org.jetbrains.kotlin.ir.types.IrSimpleType
 import org.jetbrains.kotlin.ir.types.IrType
 import org.jetbrains.kotlin.ir.types.IrTypeArgument
+import org.jetbrains.kotlin.ir.types.classOrNull
 import org.jetbrains.kotlin.ir.types.classifierOrFail
+import org.jetbrains.kotlin.ir.types.classifierOrNull
 import org.jetbrains.kotlin.ir.types.createType
+import org.jetbrains.kotlin.ir.types.isMarkedNullable
 import org.jetbrains.kotlin.ir.types.makeNotNull
 import org.jetbrains.kotlin.ir.types.makeNullable
 import org.jetbrains.kotlin.ir.types.typeWith
@@ -92,6 +99,42 @@ import org.jetbrains.kotlin.name.Name
 import org.jetbrains.kotlin.util.OperatorNameConventions
 
 private val JVM_INLINE = FqName("kotlin.jvm.JvmInline")
+
+/**
+ * Returns the `@JvmInline` value class that this type refers to, or null. Nullable inline class
+ * types return null because the JVM backend keeps them boxed if the underlying type is a primitive.
+ */
+@OptIn(UnsafeDuringIrConstructionAPI::class)
+private fun IrType.nonNullInlineClassOrNull(): IrClass? {
+  if (isMarkedNullable()) return null
+  val irClass = classOrNull?.owner ?: return null
+  if (!irClass.isValue || !irClass.hasAnnotation(JVM_INLINE)) return null
+  return irClass
+}
+
+/**
+ * Returns the underlying type that the JVM uses for this non-null `@JvmInline` value class type, or
+ * null if this type is not one. Generic inline classes and inline classes that wrap other inline
+ * classes return null because they need more than one unboxing step.
+ */
+@OptIn(UnsafeDuringIrConstructionAPI::class)
+private fun IrType.inlineClassUnderlyingType(): IrType? {
+  val irClass = nonNullInlineClassOrNull() ?: return null
+  val representation =
+    irClass.valueClassRepresentation as? InlineClassRepresentation<IrSimpleType> ?: return null
+  val underlyingType = representation.underlyingType
+  if (underlyingType.classifierOrNull is IrTypeParameterSymbol) return null
+  if (underlyingType.classOrNull?.owner?.isValue == true) return null
+  return underlyingType
+}
+
+/** Returns the getter of the underlying property of this `@JvmInline` value class type. */
+@OptIn(UnsafeDuringIrConstructionAPI::class)
+private fun IrType.inlineClassUnderlyingGetter(): IrSimpleFunctionSymbol {
+  val irClass = nonNullInlineClassOrNull()!!
+  val representation = irClass.valueClassRepresentation as InlineClassRepresentation<IrSimpleType>
+  return irClass.getPropertyGetter(representation.underlyingPropertyName.asString())!!
+}
 
 internal class MoshiAdapterGenerator(
   private val pluginContext: IrPluginContext,
@@ -578,6 +621,17 @@ internal class MoshiAdapterGenerator(
                       .deepCopyWithSymbols(target.irClass)
                       .apply {
                         parent = target.irClass
+                        // Mark this as the synthetic defaults constructor. Otherwise the JVM
+                        // backend treats a constructor with inline class parameters as hidden and
+                        // calls it through an accessor with an extra DefaultConstructorMarker,
+                        // which the real defaults constructor does not have.
+                        origin = IrDeclarationOrigin.FUNCTION_FOR_DEFAULT_PARAMETER
+                        // Non-null inline class parameters take their unboxed value. Type them by
+                        // their underlying type so that constructorCall can pass a placeholder for
+                        // absent values. The backend would otherwise unbox a null value.
+                        for (parameter in parameters) {
+                          parameter.type.inlineClassUnderlyingType()?.let { parameter.type = it }
+                        }
                         repeat(maskCount) {
                           addValueParameter("mask$it", pluginContext.irBuiltIns.intType)
                         }
@@ -891,6 +945,9 @@ internal class MoshiAdapterGenerator(
       for (input in components.filterIsInstance<ParameterComponent>()) {
         lastIndex = input.parameter.index
         if (useDefaultsConstructor) {
+          // The defaults constructor types non-null inline class parameters by their underlying
+          // type. See where it is created.
+          val underlyingType = input.type.inlineClassUnderlyingType()
           if (
             input is ParameterOnly ||
               (input is ParameterProperty && input.property.isTransientOrIgnored)
@@ -899,10 +956,26 @@ internal class MoshiAdapterGenerator(
             // order for invokeDefaultConstructor to properly invoke it. Just
             // using "null" isn't safe because the transient type may be a
             // primitive type.
-            arguments[input.parameter.index] = defaultPrimitiveValue(input.type, pluginContext)
-          } else {
             arguments[input.parameter.index] =
-              irGet(localVars.getValue((input as ParameterProperty).property.localName))
+              defaultPrimitiveValue(underlyingType ?: input.type, pluginContext)
+          } else {
+            val local = localVars.getValue((input as ParameterProperty).property.localName)
+            arguments[input.parameter.index] =
+              if (underlyingType != null) {
+                // Pass the unboxed value, or a placeholder if the value was absent. The mask
+                // tells the defaults constructor to ignore the placeholder.
+                irIfThenElse(
+                  type = underlyingType,
+                  condition = irEqualsNull(irGet(local)),
+                  thenPart = defaultPrimitiveValue(underlyingType, pluginContext),
+                  elsePart =
+                    irCall(input.type.inlineClassUnderlyingGetter()).apply {
+                      arguments[0] = irImplicitCast(irGet(local), input.type)
+                    },
+                )
+              } else {
+                irGet(local)
+              }
           }
         } else if (input !is ParameterOnly) {
           val property = (input as ParameterProperty).property

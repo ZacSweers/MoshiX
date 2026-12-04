@@ -243,9 +243,15 @@ public class MetadataKotlinJsonAdapterFactory : JsonAdapter.Factory {
       val setterMethod = signatureSearcher.setter(property)
       val annotationsMethod = signatureSearcher.syntheticMethodForAnnotations(property)
 
-      // Check if the property's return type is a value class
+      // Check if the property's return type is a value class that the JVM stores unboxed
+      val propertyJvmType =
+        propertyField?.type ?: getterMethod?.returnType ?: setterMethod?.parameterTypes?.get(0)
       val (propertyValueClassBoxer, propertyValueClassUnboxer) =
-        KmExecutable.findValueClassMethods(property.returnType.classifier, rawType.classLoader)
+        KmExecutable.findValueClassMethods(
+          property.returnType.classifier,
+          rawType.classLoader,
+          propertyJvmType,
+        )
 
       val ktProperty =
         KtProperty(
