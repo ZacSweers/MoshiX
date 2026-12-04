@@ -49,6 +49,12 @@ configurations.named("compileOnly").configure { extendsFrom(embedded.get()) }
 
 configurations.named("testImplementation").configure { extendsFrom(embedded.get()) }
 
+lint {
+  // Lint 9.5.3's CompileTimeConstantDetector crashes on context parameters in MoshiSymbols.kt
+  // ("KaBaseContextParameterSymbolPointer pointer already disposed").
+  disable += "CompileTimeConstant"
+}
+
 dependencies {
   implementation(libs.moshi)
   ksp(libs.autoService.ksp)
