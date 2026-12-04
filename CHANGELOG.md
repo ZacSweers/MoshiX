@@ -4,6 +4,8 @@ Changelog
 **Unreleased**
 --------------
 
+- [moshi-metadata-reflect] **Fix**: Support classes whose constructors have both inline value class parameters and parameters with default values.
+
 0.39.0
 ------
 
