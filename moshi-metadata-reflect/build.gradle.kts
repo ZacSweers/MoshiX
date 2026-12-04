@@ -9,6 +9,8 @@ plugins {
 tasks.compileTestKotlin {
   compilerOptions {
     optIn.add("kotlin.ExperimentalStdlibApi")
+    // Multi-property value classes are experimental in Kotlin 2.5.
+    freeCompilerArgs.add("-Xfull-value-classes")
   }
 }
 

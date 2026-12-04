@@ -14,7 +14,7 @@ import kotlin.metadata.jvm.signature
 
 /**
  * Simple facade over KM constructor-ish types, which could be a constructor or a static creator
- * method (value classes).
+ * method (inline value classes).
  */
 internal sealed class KmExecutable<T : Any> {
   abstract val parameters: List<KtParameter>
@@ -23,10 +23,10 @@ internal sealed class KmExecutable<T : Any> {
 
   companion object {
     /**
-     * Checks if a type (from KM metadata) is a value class and returns its box-impl and unbox-impl
-     * methods if so.
+     * Checks if a type (from KM metadata) is an inline value class and returns its box-impl and
+     * unbox-impl methods if so.
      *
-     * Returns two nulls if this isn't a value class.
+     * Returns two nulls if this isn't an inline value class.
      */
     internal fun findValueClassMethods(
       classifier: KmClassifier,
@@ -46,14 +46,14 @@ internal sealed class KmExecutable<T : Any> {
           return null to null
         }
 
-      // Check if it's a value class using Kotlin metadata
+      // Check if it's an inline value class using Kotlin metadata
       val metadata = clazz.getAnnotation(Metadata::class.java) ?: return null to null
       val classMetadata = KotlinClassMetadata.readLenient(metadata)
       if (classMetadata !is KotlinClassMetadata.Class) {
         return null to null
       }
       val kmClass = classMetadata.kmClass
-      if (!kmClass.isValue) {
+      if (!kmClass.isInlineValueClass) {
         return null to null
       }
 
@@ -70,9 +70,11 @@ internal sealed class KmExecutable<T : Any> {
     }
 
     operator fun invoke(rawType: Class<*>, kmClass: KmClass): KmExecutable<*>? {
-      // If this is a value class, the "constructor" will actually be a static creator function
+      // If this is an inline value class, the "constructor" will actually be a static creator
+      // function
+      val isInline = kmClass.isInlineValueClass
       val constructorsBySignature: Map<String, Invokable> =
-        if (kmClass.isValue) {
+        if (isInline) {
           // kmConstructorSignature is something like constructor-impl(I)I
           // Need to look up the matching static function
           rawType.declaredMethods
@@ -112,7 +114,7 @@ internal sealed class KmExecutable<T : Any> {
 
       actualConstructor.setAccessible()
 
-      return if (kmClass.isValue) {
+      return if (isInline) {
         // Things get quirky here. KM will return the primary constructor for the value class
         // as a constructor-impl static function, BUT this function always only returns the
         // underlying type. What we want is the boxed type, so we need to be able to invoke the
@@ -187,3 +189,12 @@ internal sealed class KmExecutable<T : Any> {
     override val needsDefaultMarker = isDefault || parameters.any { it.isValueClass }
   }
 }
+
+/**
+ * Returns true if this is a value class with an inline JVM representation (a `@JvmInline` class).
+ *
+ * Other value classes, such as Kotlin 2.5's multi-property value classes, report `isValue` but
+ * compile to regular JVM classes with a real constructor and no box-impl/unbox-impl functions.
+ */
+private val KmClass.isInlineValueClass: Boolean
+  get() = isValue && inlineClassUnderlyingPropertyName != null

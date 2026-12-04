@@ -4,6 +4,7 @@ Changelog
 **Unreleased**
 --------------
 
+- **New**: Support Kotlin 2.5 value classes with multiple properties (`-Xfull-value-classes`).
 - [moshi-metadata-reflect] **Fix**: Support classes whose constructors have both inline value class parameters and parameters with default values.
 
 0.39.0
