@@ -1288,6 +1288,29 @@ class KotlinJsonAdapterTest {
 
   sealed class SealedClass
 
+  @Test
+  fun inlineValueClassParameterWithDefaults() {
+    val moshi = Moshi.Builder().add(MetadataKotlinJsonAdapterFactory()).build()
+    val adapter = moshi.adapter<InlineValueClassWithDefaults>()
+
+    val withDefault = adapter.fromJson("""{"inline":5}""")!!
+    assertThat(withDefault.inline).isEqualTo(InlineValueClass(5))
+    assertThat(withDefault.n).isEqualTo(1)
+
+    val explicit = adapter.fromJson("""{"inline":5,"n":7}""")!!
+    assertThat(explicit.inline).isEqualTo(InlineValueClass(5))
+    assertThat(explicit.n).isEqualTo(7)
+
+    val value = InlineValueClassWithDefaults(InlineValueClass(3), 4)
+    val json = adapter.toJson(value)
+    assertThat(json).isEqualTo("""{"inline":3,"n":4}""")
+    assertThat(adapter.fromJson(json)).isEqualTo(value)
+  }
+
+  @JvmInline value class InlineValueClass(val i: Int = 0)
+
+  data class InlineValueClassWithDefaults(val inline: InlineValueClass, val n: Int = 1)
+
   private fun <T> mapWildcardsParameterizedTest(type: Class<T>, json: String, value: T) {
     // Ensure the map was created with the expected wildcards of a Kotlin map.
     val fieldType = type.getDeclaredField("map").genericType
