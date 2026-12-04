@@ -13,6 +13,9 @@ plugins {
 
 kotlin.compilerOptions.optIn.add("kotlin.ExperimentalStdlibApi")
 
+// Multi-property value classes are experimental in Kotlin 2.5.
+kotlin.compilerOptions.freeCompilerArgs.add("-Xfull-value-classes")
+
 moshi { enableSealed.set(true) }
 
 val r8Test = gradle.startParameter.taskNames.any { it.contains("testR8", ignoreCase = true) }

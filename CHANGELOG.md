@@ -4,8 +4,16 @@ Changelog
 **Unreleased**
 --------------
 
-- Build against Kotlin `2.5.0`.
+- **New**: Support Kotlin 2.5 value classes with multiple properties (`-Xfull-value-classes`).
+- [moshi-metadata-reflect] **Fix**: Support classes whose constructors have both inline value class parameters and parameters with default values.
+- [moshi-metadata-reflect] **Fix**: Detect nested `@JvmInline` value classes. Properties of these types now serialize as objects, like `{"inline":{"i":3}}`, which matches top-level value classes, `moshi-kotlin`, and `moshi-ir`. Before, they serialized as the bare underlying value, like `{"inline":3}`.
 
+0.39.0
+------
+
+_2026-10-025_
+
+- Build against Kotlin `2.5.0`.
 - [moshi-ir] Fix crashes when generating regular and sealed adapters with Kotlin `2.5.0`.
 - Raise min Kotlin version to 2.2.
 
