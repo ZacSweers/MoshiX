@@ -18,6 +18,12 @@ tasks.withType<JavaCompile>().configureEach {
   options.release.set(libs.versions.jvmTarget.map(String::toInt))
 }
 
+// AGP only publishes Java 17+ variants. AGP is compileOnly, so only the compile classpath accepts
+// them. The plugin's own bytecode keeps the project's JVM target.
+configurations.compileClasspath {
+  attributes { attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 17) }
+}
+
 // region Version.kt template for setting the project version in the build
 sourceSets {
   main {
