@@ -320,6 +320,105 @@ class DualKotlinTest {
     assertThat(result.inline.i).isEqualTo(42)
   }
 
+  @Test
+  fun multiPropertyValueClass() {
+    val adapter = moshi.adapter<MultiPropertyValueClass>()
+
+    @Language("JSON") val json = """{"a":1,"b":"two"}"""
+    assertThat(adapter.toJson(MultiPropertyValueClass(1, "two"))).isEqualTo(json)
+    assertThat(adapter.fromJson(json)).isEqualTo(MultiPropertyValueClass(1, "two"))
+
+    try {
+      adapter.fromJson("""{"a":1}""")
+      fail()
+    } catch (expected: JsonDataException) {
+      assertThat(expected).hasMessageThat().isEqualTo("Required value 'b' missing at $")
+    }
+  }
+
+  @Test
+  fun multiPropertyValueClassWithDefaults() {
+    val adapter = moshi.adapter<MultiPropertyValueClassWithDefaults>()
+
+    @Language("JSON") val json = """{"a":1,"b":"two","c":3}"""
+    assertThat(adapter.toJson(MultiPropertyValueClassWithDefaults(1, "two", 3))).isEqualTo(json)
+    assertThat(adapter.fromJson(json)).isEqualTo(MultiPropertyValueClassWithDefaults(1, "two", 3))
+
+    // Only some defaults are used.
+    assertThat(adapter.fromJson("""{"b":"two"}"""))
+      .isEqualTo(MultiPropertyValueClassWithDefaults(b = "two"))
+    assertThat(adapter.fromJson("""{"b":"two","c":5}"""))
+      .isEqualTo(MultiPropertyValueClassWithDefaults(b = "two", c = 5))
+
+    try {
+      adapter.fromJson("""{"a":1}""")
+      fail()
+    } catch (expected: JsonDataException) {
+      assertThat(expected).hasMessageThat().isEqualTo("Required value 'b' missing at $")
+    }
+  }
+
+  @Test
+  fun multiPropertyValueClassWithAllDefaults() {
+    val adapter = moshi.adapter<MultiPropertyValueClassWithAllDefaults>()
+
+    assertThat(adapter.fromJson("""{}""")).isEqualTo(MultiPropertyValueClassWithAllDefaults())
+    assertThat(adapter.fromJson("""{"b":"two"}"""))
+      .isEqualTo(MultiPropertyValueClassWithAllDefaults(b = "two"))
+    assertThat(adapter.toJson(MultiPropertyValueClassWithAllDefaults()))
+      .isEqualTo("""{"a":3,"b":"b"}""")
+  }
+
+  @Test
+  fun multiPropertyValueClassWithNullableAndJsonName() {
+    val adapter = moshi.adapter<MultiPropertyValueClassWithNullableAndJsonName>()
+
+    @Language("JSON") val json = """{"renamed":1,"b":"two"}"""
+    assertThat(adapter.toJson(MultiPropertyValueClassWithNullableAndJsonName(1, "two")))
+      .isEqualTo(json)
+    assertThat(adapter.fromJson(json))
+      .isEqualTo(MultiPropertyValueClassWithNullableAndJsonName(1, "two"))
+
+    assertThat(adapter.toJson(MultiPropertyValueClassWithNullableAndJsonName(1, null)))
+      .isEqualTo("""{"renamed":1}""")
+    assertThat(adapter.fromJson("""{"renamed":1,"b":null}"""))
+      .isEqualTo(MultiPropertyValueClassWithNullableAndJsonName(1, null))
+  }
+
+  @JsonClass(generateAdapter = true)
+  data class MultiPropertyValueClassConsumer(
+    val value: MultiPropertyValueClass,
+    val withDefaults: MultiPropertyValueClassWithDefaults =
+      MultiPropertyValueClassWithDefaults(b = "x"),
+  )
+
+  @Test
+  fun multiPropertyValueClassConsumer() {
+    val adapter = moshi.adapter<MultiPropertyValueClassConsumer>()
+
+    val consumer =
+      MultiPropertyValueClassConsumer(
+        MultiPropertyValueClass(1, "two"),
+        MultiPropertyValueClassWithDefaults(4, "five", 6),
+      )
+    @Language("JSON")
+    val json = """{"value":{"a":1,"b":"two"},"withDefaults":{"a":4,"b":"five","c":6}}"""
+    assertThat(adapter.toJson(consumer)).isEqualTo(json)
+    assertThat(adapter.fromJson(json)).isEqualTo(consumer)
+
+    assertThat(adapter.fromJson("""{"value":{"a":1,"b":"two"}}"""))
+      .isEqualTo(MultiPropertyValueClassConsumer(MultiPropertyValueClass(1, "two")))
+  }
+
+  @Test
+  fun singlePropertyNonInlineValueClass() {
+    val adapter = moshi.adapter<SinglePropertyValueClass>()
+
+    assertThat(adapter.toJson(SinglePropertyValueClass(5))).isEqualTo("""{"i":5}""")
+    assertThat(adapter.fromJson("""{"i":6}""")).isEqualTo(SinglePropertyValueClass(6))
+    assertThat(adapter.fromJson("""{}""")).isEqualTo(SinglePropertyValueClass())
+  }
+
   // Regression test for https://github.com/square/moshi/issues/955
   @Test
   fun backwardReferencingTypeVars() {
@@ -807,6 +906,25 @@ typealias GenericTypeAlias = List<out GenericClass<in TypeAlias>?>?
 // Has to be outside since value classes are only allowed on top level
 // Value cannot be absent for now
 @JvmInline @JsonClass(generateAdapter = true) value class ValueClass(val i: Int = 0)
+
+// Value classes with multiple properties (Kotlin 2.5+, -Xfull-value-classes). On the JVM these
+// compile to regular classes with no constructor-impl/box-impl functions.
+@JsonClass(generateAdapter = true) value class MultiPropertyValueClass(val a: Int, val b: String)
+
+@JsonClass(generateAdapter = true)
+value class MultiPropertyValueClassWithDefaults(val a: Int = 3, val b: String, val c: Int = 4)
+
+@JsonClass(generateAdapter = true)
+value class MultiPropertyValueClassWithAllDefaults(val a: Int = 3, val b: String = "b")
+
+@JsonClass(generateAdapter = true)
+value class MultiPropertyValueClassWithNullableAndJsonName(
+  @Json(name = "renamed") val a: Int,
+  val b: String?,
+)
+
+// A single-property value class without @JvmInline also compiles to a regular class.
+@JsonClass(generateAdapter = true) value class SinglePropertyValueClass(val i: Int = 0)
 
 typealias A = Int
 
