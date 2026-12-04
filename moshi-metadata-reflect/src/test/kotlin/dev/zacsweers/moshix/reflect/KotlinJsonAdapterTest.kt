@@ -1293,17 +1293,17 @@ class KotlinJsonAdapterTest {
     val moshi = Moshi.Builder().add(MetadataKotlinJsonAdapterFactory()).build()
     val adapter = moshi.adapter<InlineValueClassWithDefaults>()
 
-    val withDefault = adapter.fromJson("""{"inline":5}""")!!
+    val withDefault = adapter.fromJson("""{"inline":{"i":5}}""")!!
     assertThat(withDefault.inline).isEqualTo(InlineValueClass(5))
     assertThat(withDefault.n).isEqualTo(1)
 
-    val explicit = adapter.fromJson("""{"inline":5,"n":7}""")!!
+    val explicit = adapter.fromJson("""{"inline":{"i":5},"n":7}""")!!
     assertThat(explicit.inline).isEqualTo(InlineValueClass(5))
     assertThat(explicit.n).isEqualTo(7)
 
     val value = InlineValueClassWithDefaults(InlineValueClass(3), 4)
     val json = adapter.toJson(value)
-    assertThat(json).isEqualTo("""{"inline":3,"n":4}""")
+    assertThat(json).isEqualTo("""{"inline":{"i":3},"n":4}""")
     assertThat(adapter.fromJson(json)).isEqualTo(value)
   }
 
@@ -1384,6 +1384,30 @@ class KotlinJsonAdapterTest {
     assertThat(decodedWithDefault.withDefault).isEqualTo(MultiPropertyValueClass(b = "x"))
   }
 
+  /**
+   * Nested and top-level inline value classes must serialize the same way. KM names a nested class
+   * `pkg/Outer.Inner`, which must map to the JVM binary name `pkg.Outer$Inner` for detection.
+   */
+  @Test
+  fun nestedAndTopLevelInlineValueClassesMatch() {
+    val moshi = Moshi.Builder().add(MetadataKotlinJsonAdapterFactory()).build()
+    val nestedAdapter = moshi.adapter<NestedInlineValueClassConsumer>()
+    val topLevelAdapter = moshi.adapter<TopLevelInlineValueClassConsumer>()
+
+    val nestedJson = nestedAdapter.toJson(NestedInlineValueClassConsumer(InlineValueClass(3)))
+    val topLevelJson =
+      topLevelAdapter.toJson(TopLevelInlineValueClassConsumer(TopLevelInlineValueClass(3)))
+    assertThat(nestedJson).isEqualTo("""{"inline":{"i":3}}""")
+    assertThat(topLevelJson).isEqualTo(nestedJson)
+
+    assertThat(nestedAdapter.fromJson("""{"inline":{"i":42}}"""))
+      .isEqualTo(NestedInlineValueClassConsumer(InlineValueClass(42)))
+    assertThat(topLevelAdapter.fromJson("""{"inline":{"i":42}}""")!!.inline)
+      .isEqualTo(TopLevelInlineValueClass(42))
+  }
+
+  data class NestedInlineValueClassConsumer(val inline: InlineValueClass)
+
   private fun <T> mapWildcardsParameterizedTest(type: Class<T>, json: String, value: T) {
     // Ensure the map was created with the expected wildcards of a Kotlin map.
     val fieldType = type.getDeclaredField("map").genericType
@@ -1400,7 +1424,7 @@ class KotlinJsonAdapterTest {
   }
 }
 
-// Top-level so that metadata-reflect can load it by name and treat it as an inline value class.
+// Top-level counterpart to the nested InlineValueClass.
 @JvmInline value class TopLevelInlineValueClass(val i: Int = 0)
 
 // Value classes with multiple properties (Kotlin 2.5+, -Xfull-value-classes). On the JVM these
