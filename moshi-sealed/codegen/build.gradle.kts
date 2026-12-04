@@ -1,5 +1,7 @@
 // Copyright (C) 2026 Zac Sweers
 // SPDX-License-Identifier: Apache-2.0
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
   alias(libs.plugins.kotlinJvm)
   alias(libs.plugins.ksp)
@@ -7,6 +9,12 @@ plugins {
 }
 
 kotlin { compilerOptions.optIn.add("org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi") }
+
+// kotlin-compile-testing requires Java 17+. Only tests target 17. The published processor keeps
+// the project's JVM target.
+tasks.compileTestJava { options.release.set(17) }
+
+tasks.compileTestKotlin { compilerOptions.jvmTarget.set(JvmTarget.JVM_17) }
 
 tasks.test {
   // KSP2 needs more memory to run
