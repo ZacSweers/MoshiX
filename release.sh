@@ -31,17 +31,22 @@ fi
 remote_tag=$(git ls-remote --tags origin "refs/tags/$version")
 [[ -z "$remote_tag" ]] || die "Tag $version already exists on origin."
 
+# GitHub resolves commit authors to accounts, including authors of squash merges.
+repo=ZacSweers/MoshiX
+head=$(git rev-parse HEAD)
+contributors=$(gh api --paginate "repos/$repo/compare/$previous...$head?per_page=100" \
+    --jq '.commits[].author | select(.type == "User") | .login')
 notes=$(mktemp)
 trap 'rm -f "$notes"' EXIT
 
 # Keep the Unreleased heading for the next cycle and reuse its current notes on GitHub.
-python3 - "$version" "$notes" <<'PY'
+python3 - "$version" "$notes" "$contributors" "${repo%%/*}" <<'PY'
 from datetime import date
 from pathlib import Path
 import re
 import sys
 
-version, notes_file = sys.argv[1:]
+version, notes_file, contributors, owner = sys.argv[1:]
 changelog = Path("CHANGELOG.md")
 text = changelog.read_text()
 header = re.search(r"^\*\*Unreleased\*\*\n-+\n", text, re.MULTILINE)
@@ -54,6 +59,22 @@ if not release:
 body = following[:release.start()].strip("\n")
 if not body.strip():
     sys.exit("Add release notes under Unreleased before releasing.")
+# Preserve handwritten credits and add each remaining contributor once.
+section = re.search(r"^### Contributors[ \t]*$.*?(?=^#{1,3} |\Z)", body, re.MULTILINE | re.DOTALL)
+credited = set(re.findall(r"@([\w-]+)", section.group().lower())) if section else set()
+credited.add(owner.lower())
+links = []
+for login in sorted(contributors.splitlines(), key=str.lower):
+    if login.lower() not in credited:
+        links.append(f"- [@{login}](https://github.com/{login})")
+        credited.add(login.lower())
+if links:
+    if section:
+        end = section.start() + len(section.group().rstrip())
+        body = body[:end] + "\n" + "\n".join(links) + body[end:]
+    else:
+        body += "\n\n### Contributors\n\n" + "\n".join(links)
+
 notes = re.sub(r"\[(@[\w-]+)\]\(https://github\.com/[\w-]+/?\)", r"\1", body)
 Path(notes_file).write_text(notes + "\n")
 heading = f"{version}\n{'-' * len(version)}\n\n_{date.today().isoformat()}_"
@@ -78,4 +99,4 @@ args=(--verify-tag --title "$version" --notes-file "$notes" --generate-notes --n
 if [[ "$version" == *-* ]]; then
     args+=(--prerelease)
 fi
-gh release create "$version" --repo ZacSweers/MoshiX "${args[@]}"
+gh release create "$version" --repo "$repo" "${args[@]}"
