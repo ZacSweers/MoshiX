@@ -82,6 +82,7 @@ import org.jetbrains.kotlin.ir.util.deepCopyWithSymbols
 import org.jetbrains.kotlin.ir.util.fqNameWhenAvailable
 import org.jetbrains.kotlin.ir.util.getPropertyGetter
 import org.jetbrains.kotlin.ir.util.getSimpleFunction
+import org.jetbrains.kotlin.ir.util.hasAnnotation
 import org.jetbrains.kotlin.ir.util.nonDispatchParameters
 import org.jetbrains.kotlin.ir.util.packageFqName
 import org.jetbrains.kotlin.ir.util.statements
@@ -89,6 +90,8 @@ import org.jetbrains.kotlin.name.ClassId
 import org.jetbrains.kotlin.name.FqName
 import org.jetbrains.kotlin.name.Name
 import org.jetbrains.kotlin.util.OperatorNameConventions
+
+private val JVM_INLINE = FqName("kotlin.jvm.JvmInline")
 
 internal class MoshiAdapterGenerator(
   private val pluginContext: IrPluginContext,
@@ -533,10 +536,14 @@ internal class MoshiAdapterGenerator(
 
             val constructorInvocationExpression =
               if (useDefaultsConstructor) {
-                if (target.irClass.isValue) {
-                  // Value class with defaults - use conditional constructor invocation
-                  // Value classes only have a single parameter, so we can branch on whether
-                  // the value was present in the JSON (tracked via bitmask)
+                // Only @JvmInline value classes compile to a static constructor-impl function
+                // with no synthetic defaults constructor. Other value classes (such as Kotlin
+                // 2.5's multi-property value classes) compile to regular JVM classes and use the
+                // regular defaults constructor path below.
+                if (target.irClass.isValue && target.irClass.hasAnnotation(JVM_INLINE)) {
+                  // Inline value class with defaults - use conditional constructor invocation
+                  // Inline value classes only have a single parameter, so we can branch on
+                  // whether the value was present in the JSON (tracked via bitmask)
                   val parameterComponent =
                     components.filterIsInstance<ParameterComponent>().single()
                   check(parameterComponent is ParameterProperty) {

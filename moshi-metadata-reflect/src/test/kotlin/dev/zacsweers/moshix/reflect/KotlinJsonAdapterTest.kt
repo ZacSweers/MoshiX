@@ -1288,6 +1288,126 @@ class KotlinJsonAdapterTest {
 
   sealed class SealedClass
 
+  @Test
+  fun inlineValueClassParameterWithDefaults() {
+    val moshi = Moshi.Builder().add(MetadataKotlinJsonAdapterFactory()).build()
+    val adapter = moshi.adapter<InlineValueClassWithDefaults>()
+
+    val withDefault = adapter.fromJson("""{"inline":{"i":5}}""")!!
+    assertThat(withDefault.inline).isEqualTo(InlineValueClass(5))
+    assertThat(withDefault.n).isEqualTo(1)
+
+    val explicit = adapter.fromJson("""{"inline":{"i":5},"n":7}""")!!
+    assertThat(explicit.inline).isEqualTo(InlineValueClass(5))
+    assertThat(explicit.n).isEqualTo(7)
+
+    val value = InlineValueClassWithDefaults(InlineValueClass(3), 4)
+    val json = adapter.toJson(value)
+    assertThat(json).isEqualTo("""{"inline":{"i":3},"n":4}""")
+    assertThat(adapter.fromJson(json)).isEqualTo(value)
+  }
+
+  @JvmInline value class InlineValueClass(val i: Int = 0)
+
+  data class InlineValueClassWithDefaults(val inline: InlineValueClass, val n: Int = 1)
+
+  @Test
+  fun inlineValueClass() {
+    val moshi = Moshi.Builder().add(MetadataKotlinJsonAdapterFactory()).build()
+    val adapter = moshi.adapter<TopLevelInlineValueClass>()
+
+    assertThat(adapter.toJson(TopLevelInlineValueClass(5))).isEqualTo("""{"i":5}""")
+    assertThat(adapter.fromJson("""{"i":6}""")).isEqualTo(TopLevelInlineValueClass(6))
+    assertThat(adapter.fromJson("""{}""")).isEqualTo(TopLevelInlineValueClass())
+  }
+
+  @Test
+  fun multiPropertyValueClass() {
+    val moshi = Moshi.Builder().add(MetadataKotlinJsonAdapterFactory()).build()
+    val adapter = moshi.adapter<MultiPropertyValueClass>()
+
+    assertThat(adapter.toJson(MultiPropertyValueClass(1, "two", 3)))
+      .isEqualTo("""{"a":1,"b":"two","c":3}""")
+    assertThat(adapter.fromJson("""{"a":1,"b":"two","c":3}"""))
+      .isEqualTo(MultiPropertyValueClass(1, "two", 3))
+    assertThat(adapter.fromJson("""{"b":"two"}""")).isEqualTo(MultiPropertyValueClass(b = "two"))
+
+    try {
+      adapter.fromJson("""{"a":1}""")
+      fail()
+    } catch (expected: JsonDataException) {
+      assertThat(expected).hasMessageThat().isEqualTo("Required value 'b' missing at $")
+    }
+  }
+
+  @Test
+  fun singlePropertyNonInlineValueClass() {
+    val moshi = Moshi.Builder().add(MetadataKotlinJsonAdapterFactory()).build()
+    val adapter = moshi.adapter<SinglePropertyValueClass>()
+
+    assertThat(adapter.toJson(SinglePropertyValueClass(5))).isEqualTo("""{"i":5}""")
+    assertThat(adapter.fromJson("""{"i":6}""")).isEqualTo(SinglePropertyValueClass(6))
+    assertThat(adapter.fromJson("""{}""")).isEqualTo(SinglePropertyValueClass())
+  }
+
+  class TopLevelInlineValueClassConsumer(val inline: TopLevelInlineValueClass)
+
+  @Test
+  fun inlineValueClassConsumer() {
+    val moshi = Moshi.Builder().add(MetadataKotlinJsonAdapterFactory()).build()
+    val adapter = moshi.adapter<TopLevelInlineValueClassConsumer>()
+
+    val json = """{"inline":{"i":1}}"""
+    val decoded = adapter.fromJson(json)!!
+    assertThat(decoded.inline).isEqualTo(TopLevelInlineValueClass(1))
+    assertThat(adapter.toJson(decoded)).isEqualTo(json)
+  }
+
+  class MultiPropertyValueClassConsumer(
+    val value: MultiPropertyValueClass,
+    val withDefault: MultiPropertyValueClass = MultiPropertyValueClass(b = "x"),
+  )
+
+  @Test
+  fun multiPropertyValueClassConsumer() {
+    val moshi = Moshi.Builder().add(MetadataKotlinJsonAdapterFactory()).build()
+    val adapter = moshi.adapter<MultiPropertyValueClassConsumer>()
+
+    val json = """{"value":{"a":1,"b":"two","c":3},"withDefault":{"a":4,"b":"five","c":6}}"""
+    val decoded = adapter.fromJson(json)!!
+    assertThat(decoded.value).isEqualTo(MultiPropertyValueClass(1, "two", 3))
+    assertThat(decoded.withDefault).isEqualTo(MultiPropertyValueClass(4, "five", 6))
+    assertThat(adapter.toJson(decoded)).isEqualTo(json)
+
+    val decodedWithDefault = adapter.fromJson("""{"value":{"b":"two"}}""")!!
+    assertThat(decodedWithDefault.value).isEqualTo(MultiPropertyValueClass(b = "two"))
+    assertThat(decodedWithDefault.withDefault).isEqualTo(MultiPropertyValueClass(b = "x"))
+  }
+
+  /**
+   * Nested and top-level inline value classes must serialize the same way. KM names a nested class
+   * `pkg/Outer.Inner`, which must map to the JVM binary name `pkg.Outer$Inner` for detection.
+   */
+  @Test
+  fun nestedAndTopLevelInlineValueClassesMatch() {
+    val moshi = Moshi.Builder().add(MetadataKotlinJsonAdapterFactory()).build()
+    val nestedAdapter = moshi.adapter<NestedInlineValueClassConsumer>()
+    val topLevelAdapter = moshi.adapter<TopLevelInlineValueClassConsumer>()
+
+    val nestedJson = nestedAdapter.toJson(NestedInlineValueClassConsumer(InlineValueClass(3)))
+    val topLevelJson =
+      topLevelAdapter.toJson(TopLevelInlineValueClassConsumer(TopLevelInlineValueClass(3)))
+    assertThat(nestedJson).isEqualTo("""{"inline":{"i":3}}""")
+    assertThat(topLevelJson).isEqualTo(nestedJson)
+
+    assertThat(nestedAdapter.fromJson("""{"inline":{"i":42}}"""))
+      .isEqualTo(NestedInlineValueClassConsumer(InlineValueClass(42)))
+    assertThat(topLevelAdapter.fromJson("""{"inline":{"i":42}}""")!!.inline)
+      .isEqualTo(TopLevelInlineValueClass(42))
+  }
+
+  data class NestedInlineValueClassConsumer(val inline: InlineValueClass)
+
   private fun <T> mapWildcardsParameterizedTest(type: Class<T>, json: String, value: T) {
     // Ensure the map was created with the expected wildcards of a Kotlin map.
     val fieldType = type.getDeclaredField("map").genericType
@@ -1303,3 +1423,13 @@ class KotlinJsonAdapterTest {
     assertThat(adapter.toJson(value)).isEqualTo(json)
   }
 }
+
+// Top-level counterpart to the nested InlineValueClass.
+@JvmInline value class TopLevelInlineValueClass(val i: Int = 0)
+
+// Value classes with multiple properties (Kotlin 2.5+, -Xfull-value-classes). On the JVM these
+// compile to regular classes with no constructor-impl/box-impl functions.
+value class MultiPropertyValueClass(val a: Int = 3, val b: String, val c: Int = 4)
+
+// A single-property value class without @JvmInline also compiles to a regular class.
+value class SinglePropertyValueClass(val i: Int = 0)
