@@ -419,6 +419,69 @@ class DualKotlinTest {
     assertThat(adapter.fromJson("""{}""")).isEqualTo(SinglePropertyValueClass())
   }
 
+  @Test
+  fun valueClassWithDependentDefaults() {
+    val adapter = moshi.adapter<ValueClassWithDependentDefaults>()
+
+    assertThat(adapter.fromJson("""{"start":1}"""))
+      .isEqualTo(ValueClassWithDependentDefaults(1, 2, "r1"))
+    assertThat(adapter.fromJson("""{"start":1,"name":"x"}"""))
+      .isEqualTo(ValueClassWithDependentDefaults(1, 2, "x"))
+    assertThat(adapter.toJson(ValueClassWithDependentDefaults(1, 5, "x")))
+      .isEqualTo("""{"start":1,"end":5,"name":"x"}""")
+  }
+
+  @Test
+  fun valueClassWithTransientProperty() {
+    val adapter = moshi.adapter<ValueClassWithTransient>()
+
+    assertThat(adapter.toJson(ValueClassWithTransient(1, 2, 5)))
+      .isEqualTo("""{"start":1,"end":5}""")
+    assertThat(adapter.fromJson("""{"start":1}""")).isEqualTo(ValueClassWithTransient(1, 7, 8))
+    // The transient property is ignored when it is present in the JSON.
+    assertThat(adapter.fromJson("""{"start":1,"step":3}"""))
+      .isEqualTo(ValueClassWithTransient(1, 7, 8))
+  }
+
+  @Test
+  fun valueClassWithInlineValueClassProperty() {
+    val adapter = moshi.adapter<ValueClassWithInlineProperty>()
+
+    @Language("JSON") val json = """{"x":1,"inline":{"i":2}}"""
+    assertThat(adapter.toJson(ValueClassWithInlineProperty(1, ValueClass(2)))).isEqualTo(json)
+    assertThat(adapter.fromJson(json)).isEqualTo(ValueClassWithInlineProperty(1, ValueClass(2)))
+    assertThat(adapter.fromJson("""{"x":2}""")).isEqualTo(ValueClassWithInlineProperty(2))
+  }
+
+  @Test
+  fun valueClassWithNonNullInlineValueClassDefault() {
+    val adapter = moshi.adapter<ValueClassWithNonNullInlineDefault>()
+
+    @Language("JSON") val json = """{"x":1,"inline":{"i":2}}"""
+    assertThat(adapter.toJson(ValueClassWithNonNullInlineDefault(1, ValueClass(2)))).isEqualTo(json)
+    assertThat(adapter.fromJson(json))
+      .isEqualTo(ValueClassWithNonNullInlineDefault(1, ValueClass(2)))
+    assertThat(adapter.fromJson("""{"x":2}""")).isEqualTo(ValueClassWithNonNullInlineDefault(2))
+  }
+
+  @JsonClass(generateAdapter = true)
+  data class DataClassWithInlineDefaults(
+    val x: Int,
+    val nullable: ValueClass? = null,
+    val nonNull: ValueClass = ValueClass(1),
+  )
+
+  @Test
+  fun dataClassWithInlineValueClassDefaults() {
+    val adapter = moshi.adapter<DataClassWithInlineDefaults>()
+
+    @Language("JSON") val json = """{"x":1,"nullable":{"i":2},"nonNull":{"i":3}}"""
+    val value = DataClassWithInlineDefaults(1, ValueClass(2), ValueClass(3))
+    assertThat(adapter.toJson(value)).isEqualTo(json)
+    assertThat(adapter.fromJson(json)).isEqualTo(value)
+    assertThat(adapter.fromJson("""{"x":2}""")).isEqualTo(DataClassWithInlineDefaults(2))
+  }
+
   // Regression test for https://github.com/square/moshi/issues/955
   @Test
   fun backwardReferencingTypeVars() {
@@ -925,6 +988,30 @@ value class MultiPropertyValueClassWithNullableAndJsonName(
 
 // A single-property value class without @JvmInline also compiles to a regular class.
 @JsonClass(generateAdapter = true) value class SinglePropertyValueClass(val i: Int = 0)
+
+// Defaults that read earlier constructor parameters.
+@JsonClass(generateAdapter = true)
+value class ValueClassWithDependentDefaults(
+  val start: Int,
+  val end: Int = start + 1,
+  val name: String = "r$start",
+)
+
+// A transient property whose default is read by a later default.
+@JsonClass(generateAdapter = true)
+value class ValueClassWithTransient(
+  val start: Int,
+  @Transient val step: Int = 7,
+  val end: Int = start + step,
+)
+
+// A full value class that holds an inline value class.
+@JsonClass(generateAdapter = true)
+value class ValueClassWithInlineProperty(val x: Int, val inline: ValueClass? = null)
+
+// A full value class that holds a non-null inline value class with a default.
+@JsonClass(generateAdapter = true)
+value class ValueClassWithNonNullInlineDefault(val x: Int, val inline: ValueClass = ValueClass(1))
 
 typealias A = Int
 

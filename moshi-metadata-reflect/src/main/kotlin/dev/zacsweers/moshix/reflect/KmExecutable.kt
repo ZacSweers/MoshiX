@@ -28,10 +28,15 @@ internal sealed class KmExecutable<T : Any> {
      * unbox-impl methods if so.
      *
      * Returns two nulls if this isn't an inline value class.
+     *
+     * [jvmType] is the type that the JVM signature uses for the value. It also returns two nulls if
+     * [jvmType] is the value class itself. The JVM keeps some inline value class types boxed, such
+     * as a nullable type whose underlying type is a primitive. Those values need no boxing.
      */
     internal fun findValueClassMethods(
       classifier: KmClassifier,
       classLoader: ClassLoader,
+      jvmType: Class<*>?,
     ): Pair<Method?, Method?> {
       if (classifier !is KmClassifier.Class) {
         // Not a class type (could be type parameter, etc.)
@@ -52,6 +57,11 @@ internal sealed class KmExecutable<T : Any> {
         } catch (_: ClassNotFoundException) {
           return null to null
         }
+
+      // The JVM already stores the boxed value class
+      if (jvmType == clazz) {
+        return null to null
+      }
 
       // Check if it's an inline value class using Kotlin metadata
       val metadata = clazz.getAnnotation(Metadata::class.java) ?: return null to null
@@ -99,13 +109,14 @@ internal sealed class KmExecutable<T : Any> {
 
       val parameters =
         kmConstructor.valueParameters.withIndex().map { (index, kmParam) ->
-          // Check if this parameter's type is a value class
+          // Check if this parameter's type is a value class that the JVM signature unboxes
+          val parameterType = jvmConstructor.parameterTypes[index]
           val (parameterValueClassBoxer, parameterValueClassUnboxer) =
-            findValueClassMethods(kmParam.type.classifier, rawType.classLoader)
+            findValueClassMethods(kmParam.type.classifier, rawType.classLoader, parameterType)
           KtParameter(
             kmParam,
             index,
-            jvmConstructor.parameterTypes[index],
+            parameterType,
             jvmConstructor.parameterAnnotations[index].toList(),
             parameterValueClassBoxer,
             parameterValueClassUnboxer,
@@ -184,7 +195,7 @@ internal sealed class KmExecutable<T : Any> {
     override val parameters: List<KtParameter>,
     override val isDefault: Boolean,
   ) : KmExecutable<Constructor<*>>() {
-    override val needsDefaultMarker = isDefault || parameters.any { it.isValueClass }
+    override val needsDefaultMarker = defaultsExecutable.parameterTypes.endsWithMarker()
   }
 
   class KmExecutableFunction(
@@ -193,9 +204,17 @@ internal sealed class KmExecutable<T : Any> {
     override val isDefault: Boolean,
     val boxImpl: Method,
   ) : KmExecutable<Method>() {
-    override val needsDefaultMarker = isDefault || parameters.any { it.isValueClass }
+    override val needsDefaultMarker = defaultsExecutable.parameterTypes.endsWithMarker()
   }
 }
+
+/**
+ * Returns true if these parameter types end with a `DefaultConstructorMarker`. Defaults executables
+ * have one, and so do executables that Kotlin mangles because they take inline value class
+ * parameters. The callers pass `null` for it.
+ */
+private fun Array<Class<*>>.endsWithMarker(): Boolean =
+  lastOrNull()?.name == "kotlin.jvm.internal.DefaultConstructorMarker"
 
 /**
  * Returns true if this is a value class with an inline JVM representation (a `@JvmInline` class).

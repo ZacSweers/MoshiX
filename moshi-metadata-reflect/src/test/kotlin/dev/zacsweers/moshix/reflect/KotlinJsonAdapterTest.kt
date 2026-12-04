@@ -1350,6 +1350,63 @@ class KotlinJsonAdapterTest {
     assertThat(adapter.fromJson("""{}""")).isEqualTo(SinglePropertyValueClass())
   }
 
+  @Test
+  fun valueClassWithDependentDefaults() {
+    val moshi = Moshi.Builder().add(MetadataKotlinJsonAdapterFactory()).build()
+    val adapter = moshi.adapter<ValueClassWithDependentDefaults>()
+
+    assertThat(adapter.fromJson("""{"start":1}"""))
+      .isEqualTo(ValueClassWithDependentDefaults(1, 2, "r1"))
+    assertThat(adapter.fromJson("""{"start":1,"name":"x"}"""))
+      .isEqualTo(ValueClassWithDependentDefaults(1, 2, "x"))
+    assertThat(adapter.toJson(ValueClassWithDependentDefaults(1, 5, "x")))
+      .isEqualTo("""{"start":1,"end":5,"name":"x"}""")
+  }
+
+  @Test
+  fun valueClassWithTransientProperty() {
+    val moshi = Moshi.Builder().add(MetadataKotlinJsonAdapterFactory()).build()
+    val adapter = moshi.adapter<ValueClassWithTransient>()
+
+    assertThat(adapter.toJson(ValueClassWithTransient(1, 2, 5)))
+      .isEqualTo("""{"start":1,"end":5}""")
+    assertThat(adapter.fromJson("""{"start":1}""")).isEqualTo(ValueClassWithTransient(1, 7, 8))
+    // The transient property is ignored when it is present in the JSON.
+    assertThat(adapter.fromJson("""{"start":1,"step":3}"""))
+      .isEqualTo(ValueClassWithTransient(1, 7, 8))
+  }
+
+  @Test
+  fun valueClassWithInlineValueClassProperty() {
+    val moshi = Moshi.Builder().add(MetadataKotlinJsonAdapterFactory()).build()
+    val adapter = moshi.adapter<ValueClassWithInlineProperty>()
+
+    val json = """{"x":1,"inline":{"i":2}}"""
+    val value = ValueClassWithInlineProperty(1, TopLevelInlineValueClass(2))
+    assertThat(adapter.toJson(value)).isEqualTo(json)
+    assertThat(adapter.fromJson(json)).isEqualTo(value)
+    assertThat(adapter.fromJson("""{"x":2}""")).isEqualTo(ValueClassWithInlineProperty(2))
+  }
+
+  data class DataClassWithInlineDefaults(
+    val x: Int,
+    val nullable: TopLevelInlineValueClass? = null,
+    val nonNull: TopLevelInlineValueClass = TopLevelInlineValueClass(1),
+  )
+
+  @Test
+  fun dataClassWithInlineValueClassDefaults() {
+    val moshi = Moshi.Builder().add(MetadataKotlinJsonAdapterFactory()).build()
+    val adapter = moshi.adapter<DataClassWithInlineDefaults>()
+
+    val json = """{"x":1,"nullable":{"i":2},"nonNull":{"i":3}}"""
+    val value =
+      DataClassWithInlineDefaults(1, TopLevelInlineValueClass(2), TopLevelInlineValueClass(3))
+    assertThat(adapter.toJson(value)).isEqualTo(json)
+    assertThat(adapter.fromJson(json)).isEqualTo(value)
+    assertThat(adapter.fromJson("""{"x":2}""")).isEqualTo(DataClassWithInlineDefaults(2))
+  }
+
   class TopLevelInlineValueClassConsumer(val inline: TopLevelInlineValueClass)
 
   @Test
@@ -1433,3 +1490,20 @@ value class MultiPropertyValueClass(val a: Int = 3, val b: String, val c: Int = 
 
 // A single-property value class without @JvmInline also compiles to a regular class.
 value class SinglePropertyValueClass(val i: Int = 0)
+
+// Defaults that read earlier constructor parameters.
+value class ValueClassWithDependentDefaults(
+  val start: Int,
+  val end: Int = start + 1,
+  val name: String = "r$start",
+)
+
+// A transient property whose default is read by a later default.
+value class ValueClassWithTransient(
+  val start: Int,
+  @Transient val step: Int = 7,
+  val end: Int = start + step,
+)
+
+// A full value class that holds an inline value class.
+value class ValueClassWithInlineProperty(val x: Int, val inline: TopLevelInlineValueClass? = null)
