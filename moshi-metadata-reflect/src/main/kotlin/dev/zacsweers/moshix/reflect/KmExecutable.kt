@@ -7,6 +7,7 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import kotlin.metadata.KmClass
 import kotlin.metadata.KmClassifier
+import kotlin.metadata.isLocalClassName
 import kotlin.metadata.isSecondary
 import kotlin.metadata.isValue
 import kotlin.metadata.jvm.KotlinClassMetadata
@@ -37,8 +38,14 @@ internal sealed class KmExecutable<T : Any> {
         return null to null
       }
 
-      // Convert kotlin metadata class name to Java class name
-      val className = classifier.name.replace('/', '.')
+      // Local classes cannot be value classes, and their KM names do not map to binary names.
+      if (classifier.name.isLocalClassName()) {
+        return null to null
+      }
+
+      // Convert the KM class name to a JVM binary name. KM uses '/' as the package separator and
+      // '.' as the nested class separator, so `pkg/Outer.Inner` becomes `pkg.Outer$Inner`.
+      val className = classifier.name.replace('.', '$').replace('/', '.')
       val clazz =
         try {
           classLoader.loadClass(className)
