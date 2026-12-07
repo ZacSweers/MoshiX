@@ -32,7 +32,7 @@ internal sealed class KmExecutable<T : Any> {
      * [jvmType] is the type that the JVM signature uses for the value. It also returns two nulls if
      * [jvmType] is the value class itself. The JVM keeps some inline value class types boxed, such
      * as a nullable type whose underlying type is a primitive or is nullable. Those values need no
-     * boxing. Pass `null` to skip this check, like when the caller checks each accessor itself.
+     * boxing. Pass `null` to skip this check.
      */
     internal fun findValueClassMethods(
       classifier: KmClassifier,

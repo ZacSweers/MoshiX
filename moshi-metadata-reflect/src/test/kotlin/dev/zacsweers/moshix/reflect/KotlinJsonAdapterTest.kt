@@ -1465,11 +1465,9 @@ class KotlinJsonAdapterTest {
 
   data class NestedInlineValueClassConsumer(val inline: InlineValueClass)
 
-  // Body properties of nullable inline value class types. A `Label?` whose underlying type is
-  // nullable is a boxed `Label` on the JVM, so the accessors must not box or unbox it. A `Label?`
-  // whose underlying type is non-null is a bare `String` on the JVM, so the accessors must box and
-  // unbox it. Nested and top-level classes are both tested because nested class detection used to
-  // fail and hide bugs in the boxed case.
+  // Body properties of nullable inline value class types. On the JVM, a `Label?` that wraps a
+  // `String?` is a boxed `Label`, and a `Label?` that wraps a `String` is a bare `String`. Nested
+  // classes are tested too because a nested class detection bug used to hide bugs here.
 
   class NestedNullableTextRow {
     @JvmInline value class Label(val text: String?)

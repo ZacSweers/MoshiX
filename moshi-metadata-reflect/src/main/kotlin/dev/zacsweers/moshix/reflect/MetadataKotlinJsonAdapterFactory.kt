@@ -139,7 +139,7 @@ internal class KotlinJsonAdapter<T>(
           error("Could not get JVM field or invoke JVM getter for property '$name'")
         }
 
-      // Box the raw value if the read path gives the underlying value of an inline value class
+      // Box the underlying value of an inline value class
       return if (property.boxesReadValue && rawValue != null) {
         property.valueClassBoxer!!.invoke(null, rawValue)
       } else {
@@ -149,7 +149,7 @@ internal class KotlinJsonAdapter<T>(
 
     fun set(result: K, value: P) {
       if (value !== ABSENT_VALUE) {
-        // Unbox the value if the write path takes the underlying value of an inline value class
+        // Unbox an inline value class if the setter takes its underlying value
         val actualValue =
           if (property.unboxesWrittenValue && value != null) {
             property.valueClassUnboxer!!.invoke(value)
@@ -243,9 +243,8 @@ public class MetadataKotlinJsonAdapterFactory : JsonAdapter.Factory {
       val setterMethod = signatureSearcher.setter(property)
       val annotationsMethod = signatureSearcher.syntheticMethodForAnnotations(property)
 
-      // Check if the property's return type is an inline value class. Pass no JVM type here
-      // because the getter, setter, and field can each be checked separately. KtProperty decides
-      // per accessor if a value needs boxing or unboxing.
+      // Check if the property's return type is an inline value class. KtProperty checks the JVM
+      // type of each accessor, so pass no JVM type here.
       val (propertyValueClassBoxer, propertyValueClassUnboxer) =
         KmExecutable.findValueClassMethods(
           property.returnType.classifier,
