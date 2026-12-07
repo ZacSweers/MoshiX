@@ -100,8 +100,8 @@ import org.jetbrains.kotlin.util.OperatorNameConventions
 private val JVM_INLINE = FqName("kotlin.jvm.JvmInline")
 
 /**
- * Returns the `@JvmInline` value class that this type refers to, or null. Nullable inline class
- * types return null because the JVM backend keeps them boxed if the underlying type is a primitive.
+ * Returns the `@JvmInline` value class that this non-null type refers to, or null. Nullable types
+ * return null because the backend can pass a null value for them without unboxing it.
  */
 @OptIn(UnsafeDuringIrConstructionAPI::class)
 private fun IrType.nonNullInlineClassOrNull(): IrClass? {
@@ -133,8 +133,8 @@ private fun IrType.inlineClassUnderlyingGetter(): IrSimpleFunctionSymbol {
 
 /**
  * Returns the primary constructor parameter that declares the underlying property of this
- * `@JvmInline` value class. This reads IR only because `valueClassRepresentation` uses K1
- * descriptor types.
+ * `@JvmInline` value class. `valueClassRepresentation` has this too, but it uses K1 descriptor
+ * types.
  */
 @OptIn(UnsafeDuringIrConstructionAPI::class)
 private fun IrClass.underlyingParameter(): IrValueParameter? =
