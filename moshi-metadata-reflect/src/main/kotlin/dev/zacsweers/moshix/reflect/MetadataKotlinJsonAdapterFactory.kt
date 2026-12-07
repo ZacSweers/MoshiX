@@ -139,8 +139,8 @@ internal class KotlinJsonAdapter<T>(
           error("Could not get JVM field or invoke JVM getter for property '$name'")
         }
 
-      // If this property is a value class, box the raw value
-      return if (property.isValueClass && rawValue != null) {
+      // Box the raw value if the read path gives the underlying value of an inline value class
+      return if (property.boxesReadValue && rawValue != null) {
         property.valueClassBoxer!!.invoke(null, rawValue)
       } else {
         rawValue
@@ -149,9 +149,9 @@ internal class KotlinJsonAdapter<T>(
 
     fun set(result: K, value: P) {
       if (value !== ABSENT_VALUE) {
-        // If this property is a value class, unbox the value before setting
+        // Unbox the value if the write path takes the underlying value of an inline value class
         val actualValue =
-          if (property.isValueClass && value != null) {
+          if (property.unboxesWrittenValue && value != null) {
             property.valueClassUnboxer!!.invoke(value)
           } else {
             value
@@ -243,14 +243,14 @@ public class MetadataKotlinJsonAdapterFactory : JsonAdapter.Factory {
       val setterMethod = signatureSearcher.setter(property)
       val annotationsMethod = signatureSearcher.syntheticMethodForAnnotations(property)
 
-      // Check if the property's return type is a value class that the JVM stores unboxed
-      val propertyJvmType =
-        propertyField?.type ?: getterMethod?.returnType ?: setterMethod?.parameterTypes?.get(0)
+      // Check if the property's return type is an inline value class. Pass no JVM type here
+      // because the getter, setter, and field can each be checked separately. KtProperty decides
+      // per accessor if a value needs boxing or unboxing.
       val (propertyValueClassBoxer, propertyValueClassUnboxer) =
         KmExecutable.findValueClassMethods(
           property.returnType.classifier,
           rawType.classLoader,
-          propertyJvmType,
+          jvmType = null,
         )
 
       val ktProperty =
