@@ -4,6 +4,9 @@ Changelog
 **Unreleased**
 --------------
 
+- [moshi-ir] **Fix**: Support `@JvmInline` value class constructor parameters with default values. Before, reading JSON without a non-null one, like `val inline: ValueClass = ValueClass(1)`, failed with a `NullPointerException`. Value classes with a nullable one, like `val inline: ValueClass? = null`, failed with a `NoSuchMethodError`.
+- [moshi-metadata-reflect] **Fix**: Support nullable `@JvmInline` value class constructor parameters with default values when the JVM keeps them boxed, like `val inline: ValueClass? = null` where `ValueClass` wraps an `Int`.
+
 0.39.1
 ------
 

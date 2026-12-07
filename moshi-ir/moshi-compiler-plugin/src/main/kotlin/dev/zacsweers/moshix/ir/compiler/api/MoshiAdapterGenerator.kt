@@ -28,7 +28,6 @@ import org.jetbrains.kotlin.backend.common.lower.irNot
 import org.jetbrains.kotlin.backend.common.lower.irThrow
 import org.jetbrains.kotlin.descriptors.ClassKind
 import org.jetbrains.kotlin.descriptors.DescriptorVisibilities
-import org.jetbrains.kotlin.descriptors.InlineClassRepresentation
 import org.jetbrains.kotlin.descriptors.Modality
 import org.jetbrains.kotlin.ir.builders.IrBuilderWithScope
 import org.jetbrains.kotlin.ir.builders.declarations.addField
@@ -73,7 +72,6 @@ import org.jetbrains.kotlin.ir.symbols.IrConstructorSymbol
 import org.jetbrains.kotlin.ir.symbols.IrSimpleFunctionSymbol
 import org.jetbrains.kotlin.ir.symbols.IrTypeParameterSymbol
 import org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI
-import org.jetbrains.kotlin.ir.types.IrSimpleType
 import org.jetbrains.kotlin.ir.types.IrType
 import org.jetbrains.kotlin.ir.types.IrTypeArgument
 import org.jetbrains.kotlin.ir.types.classOrNull
@@ -92,6 +90,7 @@ import org.jetbrains.kotlin.ir.util.getSimpleFunction
 import org.jetbrains.kotlin.ir.util.hasAnnotation
 import org.jetbrains.kotlin.ir.util.nonDispatchParameters
 import org.jetbrains.kotlin.ir.util.packageFqName
+import org.jetbrains.kotlin.ir.util.primaryConstructor
 import org.jetbrains.kotlin.ir.util.statements
 import org.jetbrains.kotlin.name.ClassId
 import org.jetbrains.kotlin.name.FqName
@@ -119,10 +118,7 @@ private fun IrType.nonNullInlineClassOrNull(): IrClass? {
  */
 @OptIn(UnsafeDuringIrConstructionAPI::class)
 private fun IrType.inlineClassUnderlyingType(): IrType? {
-  val irClass = nonNullInlineClassOrNull() ?: return null
-  val representation =
-    irClass.valueClassRepresentation as? InlineClassRepresentation<IrSimpleType> ?: return null
-  val underlyingType = representation.underlyingType
+  val underlyingType = nonNullInlineClassOrNull()?.underlyingParameter()?.type ?: return null
   if (underlyingType.classifierOrNull is IrTypeParameterSymbol) return null
   if (underlyingType.classOrNull?.owner?.isValue == true) return null
   return underlyingType
@@ -132,9 +128,17 @@ private fun IrType.inlineClassUnderlyingType(): IrType? {
 @OptIn(UnsafeDuringIrConstructionAPI::class)
 private fun IrType.inlineClassUnderlyingGetter(): IrSimpleFunctionSymbol {
   val irClass = nonNullInlineClassOrNull()!!
-  val representation = irClass.valueClassRepresentation as InlineClassRepresentation<IrSimpleType>
-  return irClass.getPropertyGetter(representation.underlyingPropertyName.asString())!!
+  return irClass.getPropertyGetter(irClass.underlyingParameter()!!.name.asString())!!
 }
+
+/**
+ * Returns the primary constructor parameter that declares the underlying property of this
+ * `@JvmInline` value class. This reads IR only because `valueClassRepresentation` uses K1
+ * descriptor types.
+ */
+@OptIn(UnsafeDuringIrConstructionAPI::class)
+private fun IrClass.underlyingParameter(): IrValueParameter? =
+  primaryConstructor?.nonDispatchParameters?.singleOrNull()
 
 internal class MoshiAdapterGenerator(
   private val pluginContext: IrPluginContext,
