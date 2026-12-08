@@ -218,10 +218,11 @@ private fun Array<Class<*>>.endsWithMarker(): Boolean =
   lastOrNull()?.name == "kotlin.jvm.internal.DefaultConstructorMarker"
 
 /**
- * Returns true if this is a value class with an inline JVM representation (a `@JvmInline` class).
+ * Returns true if this is an inline value class, declared with `inline` (Kotlin 2.5.20+) or
+ * `@JvmInline`. Kotlin metadata only records an underlying property for inline value classes.
  *
- * Other value classes, such as Kotlin 2.5's multi-property value classes, report `isValue` but
- * compile to regular JVM classes with a real constructor and no box-impl/unbox-impl functions.
+ * Full value classes, including ones with a single property, report `isValue` but compile to
+ * regular JVM classes with a real constructor and no box-impl/unbox-impl functions.
  */
 private val KmClass.isInlineValueClass: Boolean
   get() = isValue && inlineClassUnderlyingPropertyName != null

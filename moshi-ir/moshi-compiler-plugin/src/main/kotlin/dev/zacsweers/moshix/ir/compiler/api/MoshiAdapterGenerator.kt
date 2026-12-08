@@ -28,6 +28,7 @@ import org.jetbrains.kotlin.backend.common.lower.irNot
 import org.jetbrains.kotlin.backend.common.lower.irThrow
 import org.jetbrains.kotlin.descriptors.ClassKind
 import org.jetbrains.kotlin.descriptors.DescriptorVisibilities
+import org.jetbrains.kotlin.descriptors.InlineClassRepresentation
 import org.jetbrains.kotlin.descriptors.Modality
 import org.jetbrains.kotlin.ir.builders.IrBuilderWithScope
 import org.jetbrains.kotlin.ir.builders.declarations.addField
@@ -87,7 +88,6 @@ import org.jetbrains.kotlin.ir.util.deepCopyWithSymbols
 import org.jetbrains.kotlin.ir.util.fqNameWhenAvailable
 import org.jetbrains.kotlin.ir.util.getPropertyGetter
 import org.jetbrains.kotlin.ir.util.getSimpleFunction
-import org.jetbrains.kotlin.ir.util.hasAnnotation
 import org.jetbrains.kotlin.ir.util.nonDispatchParameters
 import org.jetbrains.kotlin.ir.util.packageFqName
 import org.jetbrains.kotlin.ir.util.primaryConstructor
@@ -97,34 +97,44 @@ import org.jetbrains.kotlin.name.FqName
 import org.jetbrains.kotlin.name.Name
 import org.jetbrains.kotlin.util.OperatorNameConventions
 
-private val JVM_INLINE = FqName("kotlin.jvm.JvmInline")
+/**
+ * Returns true if this is an inline value class, declared with `inline` (Kotlin 2.5.20+) or
+ * `@JvmInline`. Full value classes return false, including ones with a single property.
+ *
+ * This checks the compiler's value class representation. The `@JvmInline` annotation is not enough
+ * because the `inline` modifier does not need it. `valueClassRepresentation` is an IR API, but its
+ * types are in the K1 descriptors package, so lint reports it.
+ */
+@Suppress("KotlincFE10")
+private val IrClass.isInlineValueClass: Boolean
+  get() = valueClassRepresentation is InlineClassRepresentation<*>
 
 /**
- * Returns the `@JvmInline` value class that this non-null type refers to, or null. Nullable types
- * return null because the backend can pass a null value for them without unboxing it.
+ * Returns the inline value class that this non-null type refers to, or null. Nullable types return
+ * null because the backend can pass a null value for them without unboxing it.
  */
 @OptIn(UnsafeDuringIrConstructionAPI::class)
 private fun IrType.nonNullInlineClassOrNull(): IrClass? {
   if (isMarkedNullable()) return null
   val irClass = classOrNull?.owner ?: return null
-  if (!irClass.isValue || !irClass.hasAnnotation(JVM_INLINE)) return null
+  if (!irClass.isInlineValueClass) return null
   return irClass
 }
 
 /**
- * Returns the underlying type that the JVM uses for this non-null `@JvmInline` value class type, or
- * null if this type is not one. Generic inline classes and inline classes that wrap other inline
- * classes return null because they need more than one unboxing step.
+ * Returns the underlying type that the JVM uses for this non-null inline value class type, or null
+ * if this type is not one. Generic inline classes and inline classes that wrap other inline classes
+ * return null because they need more than one unboxing step.
  */
 @OptIn(UnsafeDuringIrConstructionAPI::class)
 private fun IrType.inlineClassUnderlyingType(): IrType? {
   val underlyingType = nonNullInlineClassOrNull()?.underlyingParameter()?.type ?: return null
   if (underlyingType.classifierOrNull is IrTypeParameterSymbol) return null
-  if (underlyingType.classOrNull?.owner?.isValue == true) return null
+  if (underlyingType.classOrNull?.owner?.isInlineValueClass == true) return null
   return underlyingType
 }
 
-/** Returns the getter of the underlying property of this `@JvmInline` value class type. */
+/** Returns the getter of the underlying property of this inline value class type. */
 @OptIn(UnsafeDuringIrConstructionAPI::class)
 private fun IrType.inlineClassUnderlyingGetter(): IrSimpleFunctionSymbol {
   val irClass = nonNullInlineClassOrNull()!!
@@ -132,9 +142,8 @@ private fun IrType.inlineClassUnderlyingGetter(): IrSimpleFunctionSymbol {
 }
 
 /**
- * Returns the primary constructor parameter that declares the underlying property of this
- * `@JvmInline` value class. `valueClassRepresentation` has this too, but it uses K1 descriptor
- * types.
+ * Returns the primary constructor parameter that declares the underlying property of this inline
+ * value class.
  */
 @OptIn(UnsafeDuringIrConstructionAPI::class)
 private fun IrClass.underlyingParameter(): IrValueParameter? =
@@ -583,11 +592,10 @@ internal class MoshiAdapterGenerator(
 
             val constructorInvocationExpression =
               if (useDefaultsConstructor) {
-                // Only @JvmInline value classes compile to a static constructor-impl function
-                // with no synthetic defaults constructor. Other value classes (such as Kotlin
-                // 2.5's multi-property value classes) compile to regular JVM classes and use the
-                // regular defaults constructor path below.
-                if (target.irClass.isValue && target.irClass.hasAnnotation(JVM_INLINE)) {
+                // Only inline value classes compile to a static constructor-impl function with no
+                // synthetic defaults constructor. Full value classes compile to regular JVM
+                // classes and use the regular defaults constructor path below.
+                if (target.irClass.isInlineValueClass) {
                   // Inline value class with defaults - use conditional constructor invocation
                   // Inline value classes only have a single parameter, so we can branch on
                   // whether the value was present in the JSON (tracked via bitmask)

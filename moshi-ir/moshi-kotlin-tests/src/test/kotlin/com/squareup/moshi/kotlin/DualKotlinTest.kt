@@ -464,6 +464,39 @@ class DualKotlinTest {
     assertThat(adapter.fromJson("""{"x":2}""")).isEqualTo(ValueClassWithNonNullInlineDefault(2))
   }
 
+  @Test
+  fun inlineModifierValueClass() {
+    val adapter = moshi.adapter<InlineModifierValueClass>()
+
+    assertThat(adapter.toJson(InlineModifierValueClass(5))).isEqualTo("""{"i":5}""")
+    assertThat(adapter.fromJson("""{"i":6}""")).isEqualTo(InlineModifierValueClass(6))
+    assertThat(adapter.fromJson("""{}""")).isEqualTo(InlineModifierValueClass(0))
+  }
+
+  @JsonClass(generateAdapter = true)
+  data class InlineModifierConsumer(
+    val required: InlineModifierValueClass,
+    val nonNull: InlineModifierValueClass = InlineModifierValueClass(1),
+    val nullable: InlineModifierValueClass? = null,
+  )
+
+  @Test
+  fun inlineModifierValueClassConsumer() {
+    val adapter = moshi.adapter<InlineModifierConsumer>()
+
+    @Language("JSON") val json = """{"required":{"i":1},"nonNull":{"i":2},"nullable":{"i":3}}"""
+    val value =
+      InlineModifierConsumer(
+        InlineModifierValueClass(1),
+        InlineModifierValueClass(2),
+        InlineModifierValueClass(3),
+      )
+    assertThat(adapter.toJson(value)).isEqualTo(json)
+    assertThat(adapter.fromJson(json)).isEqualTo(value)
+    assertThat(adapter.fromJson("""{"required":{"i":4}}"""))
+      .isEqualTo(InlineModifierConsumer(InlineModifierValueClass(4)))
+  }
+
   @JsonClass(generateAdapter = true)
   data class DataClassWithInlineDefaults(
     val x: Int,
@@ -1012,6 +1045,11 @@ value class ValueClassWithInlineProperty(val x: Int, val inline: ValueClass? = n
 // A full value class that holds a non-null inline value class with a default.
 @JsonClass(generateAdapter = true)
 value class ValueClassWithNonNullInlineDefault(val x: Int, val inline: ValueClass = ValueClass(1))
+
+// An inline value class declared with the `inline` modifier instead of `@JvmInline`. Kotlin 2.5.0
+// ignores `inline` when full value classes are enabled, so this only compiles to an inline value
+// class on Kotlin 2.5.20 or later.
+@JsonClass(generateAdapter = true) inline value class InlineModifierValueClass(val i: Int = 0)
 
 typealias A = Int
 
