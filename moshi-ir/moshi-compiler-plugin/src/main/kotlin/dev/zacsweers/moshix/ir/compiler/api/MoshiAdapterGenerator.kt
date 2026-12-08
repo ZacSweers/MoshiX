@@ -28,6 +28,7 @@ import org.jetbrains.kotlin.backend.common.lower.irNot
 import org.jetbrains.kotlin.backend.common.lower.irThrow
 import org.jetbrains.kotlin.descriptors.ClassKind
 import org.jetbrains.kotlin.descriptors.DescriptorVisibilities
+import org.jetbrains.kotlin.descriptors.InlineClassRepresentation
 import org.jetbrains.kotlin.descriptors.Modality
 import org.jetbrains.kotlin.ir.builders.IrBuilderWithScope
 import org.jetbrains.kotlin.ir.builders.declarations.addField
@@ -69,29 +70,86 @@ import org.jetbrains.kotlin.ir.declarations.IrValueParameter
 import org.jetbrains.kotlin.ir.declarations.IrVariable
 import org.jetbrains.kotlin.ir.expressions.addArgument
 import org.jetbrains.kotlin.ir.symbols.IrConstructorSymbol
+import org.jetbrains.kotlin.ir.symbols.IrSimpleFunctionSymbol
+import org.jetbrains.kotlin.ir.symbols.IrTypeParameterSymbol
 import org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI
+import org.jetbrains.kotlin.ir.types.IrSimpleType
 import org.jetbrains.kotlin.ir.types.IrType
 import org.jetbrains.kotlin.ir.types.IrTypeArgument
+import org.jetbrains.kotlin.ir.types.classOrNull
 import org.jetbrains.kotlin.ir.types.classifierOrFail
+import org.jetbrains.kotlin.ir.types.classifierOrNull
 import org.jetbrains.kotlin.ir.types.createType
+import org.jetbrains.kotlin.ir.types.isMarkedNullable
 import org.jetbrains.kotlin.ir.types.makeNotNull
 import org.jetbrains.kotlin.ir.types.makeNullable
+import org.jetbrains.kotlin.ir.types.typeOrFail
 import org.jetbrains.kotlin.ir.types.typeWith
 import org.jetbrains.kotlin.ir.util.constructors
 import org.jetbrains.kotlin.ir.util.deepCopyWithSymbols
 import org.jetbrains.kotlin.ir.util.fqNameWhenAvailable
 import org.jetbrains.kotlin.ir.util.getPropertyGetter
 import org.jetbrains.kotlin.ir.util.getSimpleFunction
-import org.jetbrains.kotlin.ir.util.hasAnnotation
 import org.jetbrains.kotlin.ir.util.nonDispatchParameters
 import org.jetbrains.kotlin.ir.util.packageFqName
+import org.jetbrains.kotlin.ir.util.primaryConstructor
 import org.jetbrains.kotlin.ir.util.statements
 import org.jetbrains.kotlin.name.ClassId
 import org.jetbrains.kotlin.name.FqName
 import org.jetbrains.kotlin.name.Name
 import org.jetbrains.kotlin.util.OperatorNameConventions
 
-private val JVM_INLINE = FqName("kotlin.jvm.JvmInline")
+/**
+ * Returns true if this is an inline value class, declared with `inline` (Kotlin 2.5.20+) or
+ * `@JvmInline`. Full value classes return false, including ones with a single property.
+ *
+ * This checks the compiler's value class representation. The `@JvmInline` annotation is not enough
+ * because the `inline` modifier does not need it. `valueClassRepresentation` is an IR API, but its
+ * types are in the K1 descriptors package, so lint reports it.
+ */
+@Suppress("KotlincFE10")
+internal val IrClass.isInlineValueClass: Boolean
+  get() = valueClassRepresentation is InlineClassRepresentation<*>
+
+/**
+ * Returns the inline value class that this non-null type refers to, or null. Nullable types return
+ * null because the backend can pass a null value for them without unboxing it.
+ */
+@OptIn(UnsafeDuringIrConstructionAPI::class)
+private fun IrType.nonNullInlineClassOrNull(): IrClass? {
+  if (isMarkedNullable()) return null
+  val irClass = classOrNull?.owner ?: return null
+  if (!irClass.isInlineValueClass) return null
+  return irClass
+}
+
+/**
+ * Returns the underlying type that the JVM uses for this non-null inline value class type, or null
+ * if this type is not one. Generic inline classes and inline classes that wrap other inline classes
+ * return null because they need more than one unboxing step.
+ */
+@OptIn(UnsafeDuringIrConstructionAPI::class)
+private fun IrType.inlineClassUnderlyingType(): IrType? {
+  val underlyingType = nonNullInlineClassOrNull()?.underlyingParameter()?.type ?: return null
+  if (underlyingType.classifierOrNull is IrTypeParameterSymbol) return null
+  if (underlyingType.classOrNull?.owner?.isInlineValueClass == true) return null
+  return underlyingType
+}
+
+/** Returns the getter of the underlying property of this inline value class type. */
+@OptIn(UnsafeDuringIrConstructionAPI::class)
+private fun IrType.inlineClassUnderlyingGetter(): IrSimpleFunctionSymbol {
+  val irClass = nonNullInlineClassOrNull()!!
+  return irClass.getPropertyGetter(irClass.underlyingParameter()!!.name.asString())!!
+}
+
+/**
+ * Returns the primary constructor parameter that declares the underlying property of this inline
+ * value class.
+ */
+@OptIn(UnsafeDuringIrConstructionAPI::class)
+private fun IrClass.underlyingParameter(): IrValueParameter? =
+  primaryConstructor?.nonDispatchParameters?.singleOrNull()
 
 internal class MoshiAdapterGenerator(
   private val pluginContext: IrPluginContext,
@@ -172,7 +230,6 @@ internal class MoshiAdapterGenerator(
       )
 
     val ctor = adapterCls.generateConstructor(isGeneric)
-    val optionsField = adapterCls.generateOptionsField(nonTransientProperties)
 
     val adapterProperties = mutableMapOf<DelegateKey, IrField>()
     for (uniqueAdapter in nonTransientProperties.distinctBy { it.delegateKey }) {
@@ -188,15 +245,31 @@ internal class MoshiAdapterGenerator(
     }
 
     adapterCls.generateToStringFun(pluginContext, simpleNames.joinToString("."))
-    adapterCls.generateToJsonFun(generatedTargetType, nonTransientProperties, adapterProperties)
-    adapterCls.generateFromJsonFun(
-      generatedTargetType,
-      propertyList,
-      nonTransientProperties,
-      targetConstructorParams,
-      adapterProperties,
-      optionsField,
-    )
+
+    // An inline value class is written as its underlying value, like kotlinx.serialization. If its
+    // property is ignored, there is no value to write, so it falls back to the object form.
+    val inlineProperty =
+      nonTransientProperties.singleOrNull()?.takeIf { target.irClass.isInlineValueClass }
+    if (inlineProperty != null) {
+      adapterCls.generateToJsonFun(
+        generatedTargetType,
+        nonTransientProperties,
+        adapterProperties,
+        inlineProperty,
+      )
+      adapterCls.generateInlineFromJsonFun(generatedTargetType, inlineProperty, adapterProperties)
+    } else {
+      val optionsField = adapterCls.generateOptionsField(nonTransientProperties)
+      adapterCls.generateToJsonFun(generatedTargetType, nonTransientProperties, adapterProperties)
+      adapterCls.generateFromJsonFun(
+        generatedTargetType,
+        propertyList,
+        nonTransientProperties,
+        targetConstructorParams,
+        adapterProperties,
+        optionsField,
+      )
+    }
 
     return adapterCls
   }
@@ -297,11 +370,16 @@ internal class MoshiAdapterGenerator(
       }
   }
 
+  /**
+   * Generates `toJson`. If [inlineProperty] is set, the target is an inline value class, and this
+   * writes only that property's value with no enclosing object.
+   */
   @OptIn(UnsafeDuringIrConstructionAPI::class)
   private fun IrClass.generateToJsonFun(
     generatedTargetType: IrType,
     nonTransientProperties: List<PropertyGenerator>,
     adapterProperties: Map<DelegateKey, IrField>,
+    inlineProperty: PropertyGenerator? = null,
   ): IrFunction {
     return addOverride(
         FqName("com.squareup.moshi.JsonAdapter"),
@@ -347,16 +425,9 @@ internal class MoshiAdapterGenerator(
                 irImplicitCast(irGet(value), generatedTargetType.makeNotNull()),
                 "castValue",
               )
-            +irCall(moshiSymbols.jsonWriter.getSimpleFunction("beginObject")!!).apply {
-              arguments[0] = irGet(writer)
-            }
-            for (property in nonTransientProperties) {
-              +irCall(moshiSymbols.jsonWriter.getSimpleFunction("name")!!).apply {
-                arguments[0] = irGet(writer)
-                arguments[1] = irString(property.jsonName)
-              }
-              // adapter.toJson(writer, value.prop)
-              +irCall(moshiSymbols.jsonAdapter.getSimpleFunction("toJson")!!).apply {
+            // adapter.toJson(writer, value.prop)
+            fun writeProperty(property: PropertyGenerator) =
+              irCall(moshiSymbols.jsonAdapter.getSimpleFunction("toJson")!!).apply {
                 // adapter.
                 arguments[0] =
                   irGetField(
@@ -371,11 +442,93 @@ internal class MoshiAdapterGenerator(
                     arguments[0] = irGet(castValue)
                   }
               }
-            }
-            +irCall(moshiSymbols.jsonWriter.getSimpleFunction("endObject")!!).apply {
-              arguments[0] = irGet(writer)
+            if (inlineProperty != null) {
+              +writeProperty(inlineProperty)
+            } else {
+              +irCall(moshiSymbols.jsonWriter.getSimpleFunction("beginObject")!!).apply {
+                arguments[0] = irGet(writer)
+              }
+              for (property in nonTransientProperties) {
+                +irCall(moshiSymbols.jsonWriter.getSimpleFunction("name")!!).apply {
+                  arguments[0] = irGet(writer)
+                  arguments[1] = irString(property.jsonName)
+                }
+                +writeProperty(property)
+              }
+              +irCall(moshiSymbols.jsonWriter.getSimpleFunction("endObject")!!).apply {
+                arguments[0] = irGet(writer)
+              }
             }
             +irReturnUnit()
+          }
+      }
+  }
+
+  /**
+   * Generates `fromJson` for an inline value class. It reads the underlying value with [property]'s
+   * adapter and passes it to the constructor. A null value is an error if the underlying type is
+   * not nullable.
+   */
+  @OptIn(UnsafeDuringIrConstructionAPI::class)
+  private fun IrClass.generateInlineFromJsonFun(
+    generatedTargetType: IrType,
+    property: PropertyGenerator,
+    adapterProperties: Map<DelegateKey, IrField>,
+  ): IrFunction {
+    return addOverride(
+        FqName("com.squareup.moshi.JsonAdapter"),
+        Name.identifier("fromJson").identifier,
+        pluginContext.irBuiltIns.anyNType,
+        modality = Modality.OPEN,
+      ) { function ->
+        function.nonDispatchParameters.size == 1 &&
+          function.nonDispatchParameters[0].type.classifierOrFail == moshiSymbols.jsonReader
+      }
+      .apply {
+        val readerParam = addValueParameter {
+          name = Name.identifier("reader")
+          type = irType(ClassId.fromString("com/squareup/moshi/JsonReader"))
+        }
+        body =
+          DeclarationIrBuilder(pluginContext, symbol).irBlockBody {
+            val value =
+              irTemporary(
+                irCall(
+                    moshiSymbols.jsonAdapter.getSimpleFunction("fromJson")!!,
+                    type = property.target.type.makeNullable(),
+                  )
+                  .apply {
+                    arguments[0] =
+                      irGetField(
+                        irGet(dispatchReceiverParameter!!),
+                        adapterProperties.getValue(property.delegateKey),
+                      )
+                    arguments[1] = irGet(readerParam)
+                  },
+                nameHint = "value",
+              )
+            if (!property.delegateKey.nullable) {
+              +irIfThen(
+                condition = irEqualsNull(irGet(value)),
+                thenPart =
+                  irThrow(
+                    irCall(moshiSymbols.moshiUtil.getSimpleFunction("unexpectedNull")!!).apply {
+                      arguments[0] = irString(property.localName)
+                      arguments[1] = irString(property.jsonName)
+                      arguments[2] = irGet(readerParam)
+                    }
+                  ),
+              )
+            }
+            +irReturn(
+              irCall(target.constructor.irConstructor.symbol, generatedTargetType).apply {
+                // The JVM inline class lowering needs the class type arguments of a generic class.
+                (generatedTargetType as IrSimpleType).arguments.forEachIndexed { i, argument ->
+                  typeArguments[i] = argument.typeOrFail
+                }
+                arguments[0] = irImplicitCast(irGet(value), property.target.type)
+              }
+            )
           }
       }
   }
@@ -536,11 +689,10 @@ internal class MoshiAdapterGenerator(
 
             val constructorInvocationExpression =
               if (useDefaultsConstructor) {
-                // Only @JvmInline value classes compile to a static constructor-impl function
-                // with no synthetic defaults constructor. Other value classes (such as Kotlin
-                // 2.5's multi-property value classes) compile to regular JVM classes and use the
-                // regular defaults constructor path below.
-                if (target.irClass.isValue && target.irClass.hasAnnotation(JVM_INLINE)) {
+                // Only inline value classes compile to a static constructor-impl function with no
+                // synthetic defaults constructor. Full value classes compile to regular JVM
+                // classes and use the regular defaults constructor path below.
+                if (target.irClass.isInlineValueClass) {
                   // Inline value class with defaults - use conditional constructor invocation
                   // Inline value classes only have a single parameter, so we can branch on
                   // whether the value was present in the JSON (tracked via bitmask)
@@ -578,6 +730,17 @@ internal class MoshiAdapterGenerator(
                       .deepCopyWithSymbols(target.irClass)
                       .apply {
                         parent = target.irClass
+                        // Mark this as the synthetic defaults constructor. Otherwise the JVM
+                        // backend treats a constructor with inline class parameters as hidden and
+                        // calls it through an accessor with an extra DefaultConstructorMarker,
+                        // which the real defaults constructor does not have.
+                        origin = IrDeclarationOrigin.FUNCTION_FOR_DEFAULT_PARAMETER
+                        // Non-null inline class parameters take their unboxed value. Type them by
+                        // their underlying type so that constructorCall can pass a placeholder for
+                        // absent values. The backend would otherwise unbox a null value.
+                        for (parameter in parameters) {
+                          parameter.type.inlineClassUnderlyingType()?.let { parameter.type = it }
+                        }
                         repeat(maskCount) {
                           addValueParameter("mask$it", pluginContext.irBuiltIns.intType)
                         }
@@ -891,6 +1054,9 @@ internal class MoshiAdapterGenerator(
       for (input in components.filterIsInstance<ParameterComponent>()) {
         lastIndex = input.parameter.index
         if (useDefaultsConstructor) {
+          // The defaults constructor types non-null inline class parameters by their underlying
+          // type. See where it is created.
+          val underlyingType = input.type.inlineClassUnderlyingType()
           if (
             input is ParameterOnly ||
               (input is ParameterProperty && input.property.isTransientOrIgnored)
@@ -899,10 +1065,26 @@ internal class MoshiAdapterGenerator(
             // order for invokeDefaultConstructor to properly invoke it. Just
             // using "null" isn't safe because the transient type may be a
             // primitive type.
-            arguments[input.parameter.index] = defaultPrimitiveValue(input.type, pluginContext)
-          } else {
             arguments[input.parameter.index] =
-              irGet(localVars.getValue((input as ParameterProperty).property.localName))
+              defaultPrimitiveValue(underlyingType ?: input.type, pluginContext)
+          } else {
+            val local = localVars.getValue((input as ParameterProperty).property.localName)
+            arguments[input.parameter.index] =
+              if (underlyingType != null) {
+                // Pass the unboxed value, or a placeholder if the value was absent. The mask
+                // tells the defaults constructor to ignore the placeholder.
+                irIfThenElse(
+                  type = underlyingType,
+                  condition = irEqualsNull(irGet(local)),
+                  thenPart = defaultPrimitiveValue(underlyingType, pluginContext),
+                  elsePart =
+                    irCall(input.type.inlineClassUnderlyingGetter()).apply {
+                      arguments[0] = irImplicitCast(irGet(local), input.type)
+                    },
+                )
+              } else {
+                irGet(local)
+              }
           }
         } else if (input !is ParameterOnly) {
           val property = (input as ParameterProperty).property

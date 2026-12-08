@@ -452,7 +452,10 @@ private class MoshiSealedSymbolProcessor(environment: SymbolProcessorEnvironment
       )
     }
 
-    return Subtype.ClassType(className, labels)
+    val isInline =
+      Modifier.INLINE in subtype.modifiers ||
+        subtype.annotations.any { it.shortName.asString() == "JvmInline" }
+    return Subtype.ClassType(className, labels, isInline)
   }
 }
 

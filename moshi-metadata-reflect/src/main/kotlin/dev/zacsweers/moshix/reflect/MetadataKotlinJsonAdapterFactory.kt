@@ -42,6 +42,34 @@ private val KOTLIN_METADATA = Metadata::class.java
 internal val ABSENT_VALUE = Any()
 
 /**
+ * Encodes an inline value class as the JSON value of its single underlying property, like
+ * kotlinx.serialization. Decoding reads that value and passes it to the primary constructor.
+ *
+ * A `null` underlying value is written as JSON `null`. The `nullSafe()` wrapper reads that back as
+ * a `null` instance, so a value class that wraps a nullable type does not round-trip `Label(null)`.
+ */
+internal class InlineValueClassJsonAdapter<T>(
+  private val constructor: KtConstructor,
+  private val binding: KotlinJsonAdapter.Binding<T, Any?>,
+) : JsonAdapter<T>() {
+
+  override fun fromJson(reader: JsonReader): T {
+    val value = binding.adapter.fromJson(reader)
+    if (value == null && !binding.property.km.returnType.isNullable) {
+      throw unexpectedNull(binding.property.name, binding.jsonName, reader)
+    }
+    return constructor.callBy(IndexedParameterMap(constructor.parameters, arrayOf(value)))
+  }
+
+  override fun toJson(writer: JsonWriter, value: T?) {
+    if (value == null) throw NullPointerException("value == null")
+    binding.adapter.toJson(writer, binding.get(value))
+  }
+
+  override fun toString() = "InlineValueClassJsonAdapter(${constructor.type.canonicalName})"
+}
+
+/**
  * This class encodes Kotlin classes using their properties. It decodes them by first invoking the
  * constructor, and then by setting any additional properties that exist, if any.
  */
@@ -139,8 +167,8 @@ internal class KotlinJsonAdapter<T>(
           error("Could not get JVM field or invoke JVM getter for property '$name'")
         }
 
-      // If this property is a value class, box the raw value
-      return if (property.isValueClass && rawValue != null) {
+      // Box the underlying value of an inline value class
+      return if (property.boxesReadValue && rawValue != null) {
         property.valueClassBoxer!!.invoke(null, rawValue)
       } else {
         rawValue
@@ -149,9 +177,9 @@ internal class KotlinJsonAdapter<T>(
 
     fun set(result: K, value: P) {
       if (value !== ABSENT_VALUE) {
-        // If this property is a value class, unbox the value before setting
+        // Unbox an inline value class if the setter takes its underlying value
         val actualValue =
-          if (property.isValueClass && value != null) {
+          if (property.unboxesWrittenValue && value != null) {
             property.valueClassUnboxer!!.invoke(value)
           } else {
             value
@@ -243,9 +271,14 @@ public class MetadataKotlinJsonAdapterFactory : JsonAdapter.Factory {
       val setterMethod = signatureSearcher.setter(property)
       val annotationsMethod = signatureSearcher.syntheticMethodForAnnotations(property)
 
-      // Check if the property's return type is a value class
+      // Check if the property's return type is an inline value class. KtProperty checks the JVM
+      // type of each accessor, so pass no JVM type here.
       val (propertyValueClassBoxer, propertyValueClassUnboxer) =
-        KmExecutable.findValueClassMethods(property.returnType.classifier, rawType.classLoader)
+        KmExecutable.findValueClassMethods(
+          property.returnType.classifier,
+          rawType.classLoader,
+          jvmType = null,
+        )
 
       val ktProperty =
         KtProperty(
@@ -302,6 +335,12 @@ public class MetadataKotlinJsonAdapterFactory : JsonAdapter.Factory {
     }
 
     val nonIgnoredBindings = bindings.filterNotNull()
+    // Inline value classes are written as their underlying value, like kotlinx.serialization. If
+    // the underlying property is transient or ignored, fall back to the object form.
+    val inlineBinding = nonIgnoredBindings.singleOrNull()?.takeIf { kmClass.isInlineValueClass }
+    if (inlineBinding != null) {
+      return InlineValueClassJsonAdapter(ktConstructor, inlineBinding).nullSafe()
+    }
     val options = JsonReader.Options.of(*nonIgnoredBindings.map { it.name }.toTypedArray())
     return KotlinJsonAdapter(ktConstructor, bindings, nonIgnoredBindings, options).nullSafe()
   }

@@ -25,11 +25,14 @@ import com.squareup.moshi.Types
 import com.squareup.moshi.adapters.PolymorphicJsonAdapterFactory
 import dev.zacsweers.moshix.sealed.codegen.ksp.Subtype.ClassType
 import dev.zacsweers.moshix.sealed.codegen.ksp.Subtype.ObjectType
+import dev.zacsweers.moshix.sealed.runtime.internal.InlineSubtypeJsonAdapter
 
 internal sealed class Subtype(val className: TypeName) {
   class ObjectType(className: TypeName) : Subtype(className)
 
-  class ClassType(className: TypeName, val labels: List<String>) : Subtype(className)
+  /** [isInline] is true for inline value classes, which [InlineSubtypeJsonAdapter] handles. */
+  class ClassType(className: TypeName, val labels: List<String>, val isInline: Boolean = false) :
+    Subtype(className)
 }
 
 internal fun createType(
@@ -125,12 +128,28 @@ internal fun createType(
     jsonAdapterType,
   )
 
+  // Inline value class subtypes may be written as bare values with no type label.
+  // InlineSubtypeJsonAdapter explains why.
+  val inlineSubtypes = subtypes.filter { it is ClassType && it.isInline }
+  val runtimeAdapterCode =
+    if (inlineSubtypes.isEmpty()) {
+      runtimeAdapterInitializer.build()
+    } else {
+      CodeBlock.of(
+        "%T(\n%L,\n%L,\n%L)",
+        InlineSubtypeJsonAdapter::class,
+        runtimeAdapterInitializer.build(),
+        moshiArg,
+        inlineSubtypes.map { CodeBlock.of("%T::class.java", it.className) }.joinToCode(),
+      )
+    }
+
   val runtimeAdapterProperty =
     PropertySpec.builder(allocator.newName("runtimeAdapter"), jsonAdapterType, KModifier.PRIVATE)
       .apply {
         if (intermediateMoshiInit == null) {
           addAnnotation(suppressUncheckedCastAnnotation())
-          initializer(runtimeAdapterInitializer.build())
+          initializer(runtimeAdapterCode)
         }
       }
       .build()
@@ -147,7 +166,7 @@ internal fun createType(
             addStatement("%L", optInExperimentalApiAnnotation())
           }
         }
-        .addStatement("%N·=·%L", runtimeAdapterProperty, runtimeAdapterInitializer.build())
+        .addStatement("%N·=·%L", runtimeAdapterProperty, runtimeAdapterCode)
         .build()
     )
   }

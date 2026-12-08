@@ -194,17 +194,29 @@ internal data class KtProperty(
    * not the underlying primitive type.
    */
   val javaType: Type
-    get() =
-      if (isValueClass) {
-        // For value classes, return the value class type, not the primitive type
-        val boxerClass = valueClassBoxer!!.declaringClass
-        boxerClass
-      } else {
-        rawJavaType
-      }
+    get() = valueClass ?: rawJavaType
 
   val isValueClass
     get() = valueClassBoxer != null
+
+  private val valueClass: Class<*>? = valueClassBoxer?.declaringClass
+
+  /**
+   * True if the getter (or the field, if there is no getter) returns the underlying value, which
+   * must be boxed.
+   *
+   * The JVM keeps some inline value class types boxed. For example, a `Label?` that wraps a
+   * `String?` is a boxed `Label` on the JVM. Unboxing it would turn `Label(null)` into `null`.
+   */
+  val boxesReadValue: Boolean =
+    valueClass != null && (jvmGetter?.returnType ?: jvmField?.type) != valueClass
+
+  /**
+   * True if the setter (or the field, if there is no setter) takes the underlying value, which must
+   * be unboxed. See [boxesReadValue].
+   */
+  val unboxesWrittenValue: Boolean =
+    valueClass != null && (jvmSetter?.parameterTypes?.get(0) ?: jvmField?.type) != valueClass
 
   val annotations: Set<Annotation> by lazy {
     val set = LinkedHashSet<Annotation>()

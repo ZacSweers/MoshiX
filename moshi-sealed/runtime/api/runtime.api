@@ -21,6 +21,13 @@ public abstract interface annotation class dev/zacsweers/moshix/sealed/annotatio
 	public abstract fun label ()Ljava/lang/String;
 }
 
+public final class dev/zacsweers/moshix/sealed/runtime/internal/InlineSubtypeJsonAdapter : com/squareup/moshi/JsonAdapter {
+	public fun <init> (Lcom/squareup/moshi/JsonAdapter;Lcom/squareup/moshi/Moshi;[Ljava/lang/Class;)V
+	public fun fromJson (Lcom/squareup/moshi/JsonReader;)Ljava/lang/Object;
+	public fun toJson (Lcom/squareup/moshi/JsonWriter;Ljava/lang/Object;)V
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class dev/zacsweers/moshix/sealed/runtime/internal/ObjectJsonAdapter : com/squareup/moshi/JsonAdapter {
 	public fun <init> (Ljava/lang/Object;)V
 	public fun fromJson (Lcom/squareup/moshi/JsonReader;)Ljava/lang/Object;
