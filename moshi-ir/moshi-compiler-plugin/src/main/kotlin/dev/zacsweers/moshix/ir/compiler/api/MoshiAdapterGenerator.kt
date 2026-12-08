@@ -73,6 +73,7 @@ import org.jetbrains.kotlin.ir.symbols.IrConstructorSymbol
 import org.jetbrains.kotlin.ir.symbols.IrSimpleFunctionSymbol
 import org.jetbrains.kotlin.ir.symbols.IrTypeParameterSymbol
 import org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI
+import org.jetbrains.kotlin.ir.types.IrSimpleType
 import org.jetbrains.kotlin.ir.types.IrType
 import org.jetbrains.kotlin.ir.types.IrTypeArgument
 import org.jetbrains.kotlin.ir.types.classOrNull
@@ -82,6 +83,7 @@ import org.jetbrains.kotlin.ir.types.createType
 import org.jetbrains.kotlin.ir.types.isMarkedNullable
 import org.jetbrains.kotlin.ir.types.makeNotNull
 import org.jetbrains.kotlin.ir.types.makeNullable
+import org.jetbrains.kotlin.ir.types.typeOrFail
 import org.jetbrains.kotlin.ir.types.typeWith
 import org.jetbrains.kotlin.ir.util.constructors
 import org.jetbrains.kotlin.ir.util.deepCopyWithSymbols
@@ -520,6 +522,10 @@ internal class MoshiAdapterGenerator(
             }
             +irReturn(
               irCall(target.constructor.irConstructor.symbol, generatedTargetType).apply {
+                // The JVM inline class lowering needs the class type arguments of a generic class.
+                (generatedTargetType as IrSimpleType).arguments.forEachIndexed { i, argument ->
+                  typeArguments[i] = argument.typeOrFail
+                }
                 arguments[0] = irImplicitCast(irGet(value), property.target.type)
               }
             )

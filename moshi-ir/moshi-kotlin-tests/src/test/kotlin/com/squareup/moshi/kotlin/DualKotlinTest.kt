@@ -321,6 +321,33 @@ class DualKotlinTest {
     assertThat(adapter.fromJson("""{"label":null}""")).isEqualTo(NullableTextLabelConsumer(null))
   }
 
+  /**
+   * A non-null property loses `Label(null)`. It is written as `null`, which Moshi reads as a `null`
+   * instance and rejects. kotlinx.serialization reads it as `Label(null)`.
+   */
+  @Test
+  fun nonNullPropertyWithNullableUnderlyingValue() {
+    val adapter = moshi.adapter<NonNullNullableTextLabelConsumer>()
+
+    val json =
+      adapter.serializeNulls().toJson(NonNullNullableTextLabelConsumer(NullableTextLabel(null)))
+    assertThat(json).isEqualTo("""{"label":null}""")
+    try {
+      adapter.fromJson(json)
+      fail()
+    } catch (expected: JsonDataException) {
+      assertThat(expected).hasMessageThat().contains("'label'")
+    }
+  }
+
+  @Test
+  fun genericInlineValueClass() {
+    val adapter = moshi.adapter<GenericInlineValueClass<String>>()
+
+    assertThat(adapter.toJson(GenericInlineValueClass("hi"))).isEqualTo("\"hi\"")
+    assertThat(adapter.fromJson("\"hi\"")).isEqualTo(GenericInlineValueClass("hi"))
+  }
+
   @Test
   fun nestedInlineValueClass() {
     val adapter = moshi.adapter<WrappedValueClass>()
@@ -1107,6 +1134,11 @@ value class ValueClassWithNonNullInlineDefault(val x: Int, val inline: ValueClas
 @JsonClass(generateAdapter = true)
 data class NullableTextLabelConsumer(val label: NullableTextLabel?)
 
+@JsonClass(generateAdapter = true)
+data class NonNullNullableTextLabelConsumer(val label: NullableTextLabel)
+
+@JvmInline @JsonClass(generateAdapter = true) value class GenericInlineValueClass<T>(val value: T)
+
 // An inline value class that wraps another inline value class.
 @JvmInline @JsonClass(generateAdapter = true) value class WrappedValueClass(val inner: ValueClass)
 
@@ -1117,7 +1149,8 @@ value class UppercaseLabel(@DualKotlinTest.Uppercase val text: String)
 
 // An inline value class declared with the `inline` modifier instead of `@JvmInline`. Kotlin 2.5.0
 // ignores `inline` when full value classes are enabled, so this only compiles to an inline value
-// class on Kotlin 2.5.20 or later.
+// class on Kotlin 2.5.20 or later. Its tests expect the object form of a full value class until
+// this project builds with 2.5.20, where it is written as a bare value.
 @JsonClass(generateAdapter = true) inline value class InlineModifierValueClass(val i: Int = 0)
 
 typealias A = Int

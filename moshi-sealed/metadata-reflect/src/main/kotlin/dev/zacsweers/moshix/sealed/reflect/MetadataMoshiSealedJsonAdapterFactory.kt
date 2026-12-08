@@ -138,7 +138,7 @@ public class MetadataMoshiSealedJsonAdapterFactory : JsonAdapter.Factory {
           }
 
       val polymorphicAdapter = polymorphicFactory.create(rawType, annotations, delegateMoshi)
-      // Inline value class subtypes are written as bare values with no type label.
+      // Inline value class subtypes may be written as bare values with no type label.
       // InlineSubtypeJsonAdapter explains why.
       val inlineSubtypes =
         labels.values.filter { it.header()?.toKmClass()?.isInlineValueClass == true }

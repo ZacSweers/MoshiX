@@ -1654,6 +1654,37 @@ class KotlinJsonAdapterTest {
       .isEqualTo(NestedNullableTextConstructorRow(NestedNullableTextRow.Label("hi")))
   }
 
+  data class NonNullNullableTextLabelRow(val label: TopLevelNullableTextLabel)
+
+  /**
+   * A non-null property loses `Label(null)`. It is written as `null`, which Moshi reads as a `null`
+   * instance and rejects. kotlinx.serialization reads it as `Label(null)`.
+   */
+  @Test
+  fun nonNullPropertyWithNullableUnderlyingValue() {
+    val moshi = Moshi.Builder().add(MetadataKotlinJsonAdapterFactory()).build()
+    val adapter = moshi.adapter<NonNullNullableTextLabelRow>()
+
+    val json =
+      adapter.serializeNulls().toJson(NonNullNullableTextLabelRow(TopLevelNullableTextLabel(null)))
+    assertThat(json).isEqualTo("""{"label":null}""")
+    try {
+      adapter.fromJson(json)
+      fail()
+    } catch (expected: JsonDataException) {
+      assertThat(expected).hasMessageThat().contains("'label'")
+    }
+  }
+
+  @Test
+  fun genericInlineValueClass() {
+    val moshi = Moshi.Builder().add(MetadataKotlinJsonAdapterFactory()).build()
+    val adapter = moshi.adapter<TopLevelGenericInlineValueClass<String>>()
+
+    assertThat(adapter.toJson(TopLevelGenericInlineValueClass("hi"))).isEqualTo("\"hi\"")
+    assertThat(adapter.fromJson("\"hi\"")).isEqualTo(TopLevelGenericInlineValueClass("hi"))
+  }
+
   @Test
   fun nestedInlineValueClass() {
     val moshi = Moshi.Builder().add(MetadataKotlinJsonAdapterFactory()).build()
@@ -1712,13 +1743,16 @@ class KotlinJsonAdapterTest {
 
 // An inline value class declared with the `inline` modifier instead of `@JvmInline`. Kotlin 2.5.0
 // ignores `inline` when full value classes are enabled, so this only compiles to an inline value
-// class on Kotlin 2.5.20 or later.
+// class on Kotlin 2.5.20 or later. Its tests expect the object form of a full value class until
+// this project builds with 2.5.20, where it is written as a bare value.
 inline value class InlineModifierValueClass(val i: Int = 0)
 
 // Top-level counterparts to NestedNullableTextRow.Label and NestedTextRow.Label.
 @JvmInline value class TopLevelNullableTextLabel(val text: String?)
 
 @JvmInline value class TopLevelTextLabel(val text: String)
+
+@JvmInline value class TopLevelGenericInlineValueClass<T>(val value: T)
 
 // An inline value class that wraps another inline value class.
 @JvmInline value class TopLevelWrappedInlineValueClass(val inner: TopLevelInlineValueClass)

@@ -260,7 +260,7 @@ private constructor(
                     hasObjectSubtypes = hasObjectSubtypes,
                     moshiExpression = { irGet(ctor.nonDispatchParameters[0]) },
                   )
-                // Inline value class subtypes are written as bare values with no type label.
+                // Inline value class subtypes may be written as bare values with no type label.
                 // InlineSubtypeJsonAdapter explains why.
                 val inlineSubtypes = subtypes.map { it.className }.filter { it.isInlineValueClass }
                 irExprBody(

@@ -4,10 +4,13 @@ Changelog
 **Unreleased**
 --------------
 
+- **Breaking**: Write inline value classes (`@JvmInline`, or Kotlin 2.5.20's `inline` modifier) as their underlying value, like kotlinx.serialization. `ValueClass(3)` is now written as `3` instead of `{"i":3}`, and only that form can be read. This applies to `moshi-ir` and `moshi-metadata-reflect`. Full value classes are still written as objects.
+  - A `null` underlying value is written as `null`, so `Label(null)` is read back as a `null` property. A non-null property of that type rejects it.
+  - A sealed subtype that is written as a bare value has no type label, like in kotlinx.serialization. That JSON cannot be read back as the sealed type. Subtypes whose adapters write objects, like upstream `moshi-kotlin`, still get a label.
 - [moshi-ir] **Fix**: Support `@JvmInline` value class constructor parameters with default values. Reading JSON that omits a non-null one, like `val inline: ValueClass = ValueClass(1)`, threw `NullPointerException`. Value classes with a nullable one, like `val inline: ValueClass? = null`, threw `NoSuchMethodError`.
 - [moshi-ir] **Fix**: Support inline value classes declared with Kotlin 2.5.20's `inline` modifier instead of `@JvmInline`. moshi-ir looked for the `@JvmInline` annotation, which these classes do not have during compilation. Reading JSON that omits one of their properties with a default value threw `NoSuchMethodError` or `NullPointerException`.
 - [moshi-metadata-reflect] **Fix**: Support nullable `@JvmInline` value class constructor parameters with default values that the JVM keeps boxed, like `val inline: ValueClass? = null` where `ValueClass` wraps an `Int`.
-- [moshi-metadata-reflect] **Fix**: Read and write nullable `@JvmInline` value class properties whose underlying type is nullable, like `var label: Label?` where `Label` wraps a `String?`. 0.39.1 read `{"label":{}}` as `null` instead of `Label(null)`, and threw `IllegalArgumentException` for non-null values.
+- [moshi-metadata-reflect] **Fix**: Read nullable `@JvmInline` value class properties whose underlying type is nullable, like `var label: Label?` where `Label` wraps a `String?`. 0.39.1 threw `IllegalArgumentException` for non-null values.
 
 0.39.1
 ------

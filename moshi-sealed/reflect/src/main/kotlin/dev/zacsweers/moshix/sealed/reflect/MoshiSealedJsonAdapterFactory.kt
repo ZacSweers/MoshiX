@@ -12,6 +12,7 @@ import dev.zacsweers.moshix.sealed.annotations.DefaultObject
 import dev.zacsweers.moshix.sealed.annotations.FallbackJsonAdapter
 import dev.zacsweers.moshix.sealed.annotations.NestedSealed
 import dev.zacsweers.moshix.sealed.annotations.TypeLabel
+import dev.zacsweers.moshix.sealed.runtime.internal.InlineSubtypeJsonAdapter
 import dev.zacsweers.moshix.sealed.runtime.internal.ObjectJsonAdapter
 import dev.zacsweers.moshix.sealed.runtime.internal.Util.fallbackAdapter
 import java.lang.reflect.Type
@@ -131,7 +132,20 @@ public class MoshiSealedJsonAdapterFactory : JsonAdapter.Factory {
             }
           }
 
-      return polymorphicFactory.create(rawType, annotations, delegateMoshi)
+      val polymorphicAdapter = polymorphicFactory.create(rawType, annotations, delegateMoshi)
+      // Inline value class subtypes may be written as bare values with no type label.
+      // InlineSubtypeJsonAdapter explains why.
+      val inlineSubtypes = labels.values.filter { it.isAnnotationPresent(JvmInline::class.java) }
+      return if (inlineSubtypes.isEmpty()) {
+        polymorphicAdapter
+      } else {
+        @Suppress("UNCHECKED_CAST")
+        InlineSubtypeJsonAdapter(
+          polymorphicAdapter as JsonAdapter<Any>,
+          delegateMoshi,
+          *inlineSubtypes.toTypedArray(),
+        )
+      }
     }
 
     return null
