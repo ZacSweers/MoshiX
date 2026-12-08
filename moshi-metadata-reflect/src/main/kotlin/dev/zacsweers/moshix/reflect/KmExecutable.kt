@@ -224,5 +224,5 @@ private fun Array<Class<*>>.endsWithMarker(): Boolean =
  * Full value classes, including ones with a single property, report `isValue` but compile to
  * regular JVM classes with a real constructor and no box-impl/unbox-impl functions.
  */
-private val KmClass.isInlineValueClass: Boolean
+internal val KmClass.isInlineValueClass: Boolean
   get() = isValue && inlineClassUnderlyingPropertyName != null

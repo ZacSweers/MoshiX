@@ -11,8 +11,10 @@ import org.jetbrains.kotlin.ir.builders.declarations.addTypeParameter
 import org.jetbrains.kotlin.ir.builders.declarations.addValueParameter
 import org.jetbrains.kotlin.ir.declarations.IrPackageFragment
 import org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI
+import org.jetbrains.kotlin.ir.types.IrType
 import org.jetbrains.kotlin.ir.types.defaultType
 import org.jetbrains.kotlin.ir.types.makeNullable
+import org.jetbrains.kotlin.ir.types.starProjectedType
 import org.jetbrains.kotlin.ir.types.typeWith
 import org.jetbrains.kotlin.ir.types.typeWithParameters
 import org.jetbrains.kotlin.ir.util.constructors
@@ -105,4 +107,17 @@ internal class MoshiSealedSymbols(private val moshiSymbols: MoshiSymbols) :
       .constructors
       .single()
   }
+
+  val inlineSubtypeJsonAdapterCtor by lazy {
+    pluginContext
+      .finderForBuiltinsCompat()
+      .findClass(
+        ClassId.fromString("dev/zacsweers/moshix/sealed/runtime/internal/InlineSubtypeJsonAdapter")
+      )!!
+      .constructors
+      .single()
+  }
+
+  /** `Class<*>`, the element type of [inlineSubtypeJsonAdapterCtor]'s vararg parameter. */
+  val javaClassStarType: IrType by lazy { javaLangClass.starProjectedType }
 }

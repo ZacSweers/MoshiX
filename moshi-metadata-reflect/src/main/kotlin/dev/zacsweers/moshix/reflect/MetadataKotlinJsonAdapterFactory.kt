@@ -42,6 +42,34 @@ private val KOTLIN_METADATA = Metadata::class.java
 internal val ABSENT_VALUE = Any()
 
 /**
+ * Encodes an inline value class as the JSON value of its single underlying property, like
+ * kotlinx.serialization. Decoding reads that value and passes it to the primary constructor.
+ *
+ * A `null` underlying value is written as JSON `null`. The `nullSafe()` wrapper reads that back as
+ * a `null` instance, so a value class that wraps a nullable type does not round-trip `Label(null)`.
+ */
+internal class InlineValueClassJsonAdapter<T>(
+  private val constructor: KtConstructor,
+  private val binding: KotlinJsonAdapter.Binding<T, Any?>,
+) : JsonAdapter<T>() {
+
+  override fun fromJson(reader: JsonReader): T {
+    val value = binding.adapter.fromJson(reader)
+    if (value == null && !binding.property.km.returnType.isNullable) {
+      throw unexpectedNull(binding.property.name, binding.jsonName, reader)
+    }
+    return constructor.callBy(IndexedParameterMap(constructor.parameters, arrayOf(value)))
+  }
+
+  override fun toJson(writer: JsonWriter, value: T?) {
+    if (value == null) throw NullPointerException("value == null")
+    binding.adapter.toJson(writer, binding.get(value))
+  }
+
+  override fun toString() = "InlineValueClassJsonAdapter(${constructor.type.canonicalName})"
+}
+
+/**
  * This class encodes Kotlin classes using their properties. It decodes them by first invoking the
  * constructor, and then by setting any additional properties that exist, if any.
  */
@@ -307,6 +335,12 @@ public class MetadataKotlinJsonAdapterFactory : JsonAdapter.Factory {
     }
 
     val nonIgnoredBindings = bindings.filterNotNull()
+    // Inline value classes are written as their underlying value, like kotlinx.serialization. If
+    // the underlying property is transient or ignored, fall back to the object form.
+    val inlineBinding = nonIgnoredBindings.singleOrNull()?.takeIf { kmClass.isInlineValueClass }
+    if (inlineBinding != null) {
+      return InlineValueClassJsonAdapter(ktConstructor, inlineBinding).nullSafe()
+    }
     val options = JsonReader.Options.of(*nonIgnoredBindings.map { it.name }.toTypedArray())
     return KotlinJsonAdapter(ktConstructor, bindings, nonIgnoredBindings, options).nullSafe()
   }

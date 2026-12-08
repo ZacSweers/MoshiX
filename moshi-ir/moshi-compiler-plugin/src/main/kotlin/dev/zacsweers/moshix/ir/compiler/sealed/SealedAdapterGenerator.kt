@@ -6,6 +6,7 @@ import dev.zacsweers.metro.compiler.compat.CompatContext
 import dev.zacsweers.moshix.ir.compiler.MoshiSymbols
 import dev.zacsweers.moshix.ir.compiler.api.AdapterGenerator
 import dev.zacsweers.moshix.ir.compiler.api.PreparedAdapter
+import dev.zacsweers.moshix.ir.compiler.api.isInlineValueClass
 import dev.zacsweers.moshix.ir.compiler.constArgumentOfTypeAt
 import dev.zacsweers.moshix.ir.compiler.labelKey
 import dev.zacsweers.moshix.ir.compiler.util.addOverride
@@ -36,6 +37,7 @@ import org.jetbrains.kotlin.ir.builders.irNull
 import org.jetbrains.kotlin.ir.builders.irReturn
 import org.jetbrains.kotlin.ir.builders.irReturnUnit
 import org.jetbrains.kotlin.ir.builders.irString
+import org.jetbrains.kotlin.ir.builders.irVararg
 import org.jetbrains.kotlin.ir.declarations.IrClass
 import org.jetbrains.kotlin.ir.declarations.IrFactory
 import org.jetbrains.kotlin.ir.declarations.IrField
@@ -247,7 +249,7 @@ private constructor(
           .apply {
             initializer =
               pluginContext.createIrBuilder(symbol).run {
-                irExprBody(
+                val polymorphicAdapter =
                   createRuntimeAdapter(
                     targetType = generatedTargetType,
                     labelKey = labelKey,
@@ -258,6 +260,26 @@ private constructor(
                     hasObjectSubtypes = hasObjectSubtypes,
                     moshiExpression = { irGet(ctor.nonDispatchParameters[0]) },
                   )
+                // Inline value class subtypes are written as bare values with no type label.
+                // InlineSubtypeJsonAdapter explains why.
+                val inlineSubtypes = subtypes.map { it.className }.filter { it.isInlineValueClass }
+                irExprBody(
+                  if (inlineSubtypes.isEmpty()) {
+                    polymorphicAdapter
+                  } else {
+                    irCall(moshiSealedSymbols.inlineSubtypeJsonAdapterCtor, jsonAdapterType).apply {
+                      typeArguments[0] = generatedTargetType
+                      arguments[0] = polymorphicAdapter
+                      arguments[1] = irGet(ctor.nonDispatchParameters[0])
+                      arguments[2] =
+                        irVararg(
+                          moshiSealedSymbols.javaClassStarType,
+                          inlineSubtypes.map {
+                            moshiSymbols.javaClassReference(this@run, it.defaultType)
+                          },
+                        )
+                    }
+                  }
                 )
               }
           }

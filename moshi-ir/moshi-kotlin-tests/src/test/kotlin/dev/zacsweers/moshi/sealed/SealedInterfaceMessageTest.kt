@@ -5,10 +5,12 @@ package dev.zacsweers.moshi.sealed
 import com.google.common.truth.Truth.assertThat
 import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.JsonClass
+import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.adapter
 import dev.zacsweers.moshix.sealed.annotations.DefaultNull
 import dev.zacsweers.moshix.sealed.annotations.TypeLabel
+import org.junit.Assert.fail
 import org.junit.Test
 
 @ExperimentalStdlibApi
@@ -75,6 +77,26 @@ class SealedInterfaceMessageTest {
     assertThat(adapter.fromJson(json)).isEqualTo(holder)
   }
 
+  /**
+   * Inline value class subtypes are written as their bare underlying value with no type label, like
+   * kotlinx.serialization. That JSON cannot be read back as the sealed type.
+   */
+  @Test
+  fun inlineValueClassSubtype() {
+    val adapter = moshi.adapter<List<InlineShape>>()
+
+    val json = adapter.toJson(listOf(InlineShape.Square(1), InlineShape.Circle(2)))
+    assertThat(json).isEqualTo("""[{"type":"square","side":1},2]""")
+    assertThat(adapter.fromJson("""[{"type":"square","side":1}]"""))
+      .isEqualTo(listOf(InlineShape.Square(1)))
+    try {
+      adapter.fromJson(json)
+      fail()
+    } catch (expected: JsonDataException) {
+      assertThat(expected).hasMessageThat().contains("BEGIN_OBJECT")
+    }
+  }
+
   private fun <T> assertPolymorphicBehavior(
     adapter: JsonAdapter<T>,
     success: T,
@@ -137,6 +159,19 @@ class SealedInterfaceMessageTest {
     value class Circle(val radius: Int) : Shape
 
     @TypeLabel("square") @JsonClass(generateAdapter = true) data class Square(val side: Int) : Shape
+  }
+
+  // A sealed hierarchy with an inline value class subtype.
+  @JsonClass(generateAdapter = true, generator = "sealed:type")
+  sealed interface InlineShape {
+    @TypeLabel("circle")
+    @JvmInline
+    @JsonClass(generateAdapter = true)
+    value class Circle(val radius: Int) : InlineShape
+
+    @TypeLabel("square")
+    @JsonClass(generateAdapter = true)
+    data class Square(val side: Int) : InlineShape
   }
 
   @JsonClass(generateAdapter = true)

@@ -12,6 +12,7 @@ import dev.zacsweers.moshix.sealed.annotations.DefaultObject
 import dev.zacsweers.moshix.sealed.annotations.FallbackJsonAdapter
 import dev.zacsweers.moshix.sealed.annotations.NestedSealed
 import dev.zacsweers.moshix.sealed.annotations.TypeLabel
+import dev.zacsweers.moshix.sealed.runtime.internal.InlineSubtypeJsonAdapter
 import dev.zacsweers.moshix.sealed.runtime.internal.ObjectJsonAdapter
 import dev.zacsweers.moshix.sealed.runtime.internal.Util.fallbackAdapter
 import java.lang.reflect.Type
@@ -19,6 +20,7 @@ import kotlin.metadata.ClassKind
 import kotlin.metadata.ClassName
 import kotlin.metadata.KmClass
 import kotlin.metadata.Modality
+import kotlin.metadata.isValue
 import kotlin.metadata.jvm.KotlinClassMetadata
 import kotlin.metadata.jvm.Metadata
 import kotlin.metadata.kind
@@ -135,7 +137,21 @@ public class MetadataMoshiSealedJsonAdapterFactory : JsonAdapter.Factory {
             }
           }
 
-      return polymorphicFactory.create(rawType, annotations, delegateMoshi)
+      val polymorphicAdapter = polymorphicFactory.create(rawType, annotations, delegateMoshi)
+      // Inline value class subtypes are written as bare values with no type label.
+      // InlineSubtypeJsonAdapter explains why.
+      val inlineSubtypes =
+        labels.values.filter { it.header()?.toKmClass()?.isInlineValueClass == true }
+      return if (inlineSubtypes.isEmpty()) {
+        polymorphicAdapter
+      } else {
+        @Suppress("UNCHECKED_CAST")
+        InlineSubtypeJsonAdapter(
+          polymorphicAdapter as JsonAdapter<Any>,
+          delegateMoshi,
+          *inlineSubtypes.toTypedArray(),
+        )
+      }
     }
 
     return null
@@ -164,6 +180,13 @@ private fun Metadata.toKmClass(): KmClass? {
   }
   return classMetadata.kmClass
 }
+
+/**
+ * Returns true if this is an inline value class. Kotlin metadata only records an underlying
+ * property for inline value classes.
+ */
+private val KmClass.isInlineValueClass: Boolean
+  get() = isValue && inlineClassUnderlyingPropertyName != null
 
 private fun JsonClass.labelKey(): String? =
   if (generator.startsWith("sealed:")) {

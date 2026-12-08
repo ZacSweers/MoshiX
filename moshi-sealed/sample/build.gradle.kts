@@ -18,6 +18,7 @@ dependencies {
   testImplementation(libs.moshi.kotlin)
   testImplementation(project(":moshi-sealed:reflect"))
   testImplementation(project(":moshi-sealed:metadata-reflect"))
+  testImplementation(project(":moshi-metadata-reflect"))
   testImplementation(project(":moshi-adapters"))
   testImplementation(libs.junit)
   testImplementation(libs.truth)
