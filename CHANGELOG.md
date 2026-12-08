@@ -6,6 +6,7 @@ Changelog
 
 - [moshi-ir] **Fix**: Support `@JvmInline` value class constructor parameters with default values. Reading JSON that omits a non-null one, like `val inline: ValueClass = ValueClass(1)`, threw `NullPointerException`. Value classes with a nullable one, like `val inline: ValueClass? = null`, threw `NoSuchMethodError`.
 - [moshi-metadata-reflect] **Fix**: Support nullable `@JvmInline` value class constructor parameters with default values that the JVM keeps boxed, like `val inline: ValueClass? = null` where `ValueClass` wraps an `Int`.
+- [moshi-metadata-reflect] **Fix**: Read and write nullable `@JvmInline` value class properties whose underlying type is nullable, like `var label: Label?` where `Label` wraps a `String?`. 0.39.1 read `{"label":{}}` as `null` instead of `Label(null)`, and threw `IllegalArgumentException` for non-null values.
 
 0.39.1
 ------
