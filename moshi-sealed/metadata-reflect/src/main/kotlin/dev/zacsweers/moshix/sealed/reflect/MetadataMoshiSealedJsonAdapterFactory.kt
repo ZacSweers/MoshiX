@@ -19,6 +19,7 @@ import kotlin.metadata.ClassKind
 import kotlin.metadata.ClassName
 import kotlin.metadata.KmClass
 import kotlin.metadata.Modality
+import kotlin.metadata.isValue
 import kotlin.metadata.jvm.KotlinClassMetadata
 import kotlin.metadata.jvm.Metadata
 import kotlin.metadata.kind
@@ -106,6 +107,14 @@ public class MetadataMoshiSealedJsonAdapterFactory : JsonAdapter.Factory {
         }
       }
 
+      labels.values
+        .firstOrNull { it.header()?.toKmClass()?.isInlineValueClass == true }
+        ?.let {
+          error(
+            "Sealed subtype ${it.name} is an inline value class. Inline value classes are written without a type label, so they can't be sealed subtypes. Use a regular class or a value class that is not inline."
+          )
+        }
+
       val delegateMoshi =
         if (objectSubtypes.isEmpty()) {
           moshi
@@ -164,6 +173,13 @@ private fun Metadata.toKmClass(): KmClass? {
   }
   return classMetadata.kmClass
 }
+
+/**
+ * Returns true if this is an inline value class. Kotlin metadata only records an underlying
+ * property for inline value classes.
+ */
+private val KmClass.isInlineValueClass: Boolean
+  get() = isValue && inlineClassUnderlyingPropertyName != null
 
 private fun JsonClass.labelKey(): String? =
   if (generator.startsWith("sealed:")) {

@@ -102,6 +102,16 @@ public class MoshiSealedJsonAdapterFactory : JsonAdapter.Factory {
         }
       }
 
+      // kotlin-reflect can't tell inline value classes from other value classes, so this checks
+      // @JvmInline. Kotlin also adds it to classes declared with `inline` (Kotlin 2.5.20+).
+      labels.values
+        .firstOrNull { it.isAnnotationPresent(JvmInline::class.java) }
+        ?.let {
+          error(
+            "Sealed subtype ${it.name} is an inline value class. Inline value classes are written without a type label, so they can't be sealed subtypes. Use a regular class or a value class that is not inline."
+          )
+        }
+
       val delegateMoshi =
         if (objectSubtypes.isEmpty()) {
           moshi
