@@ -20,6 +20,21 @@ embedded IR plugin.
 - Kotlin IR is not a stable API and may change in future Kotlin versions. While I'll try to publish quickly to adjust to
 these, you should be aware. If you have any issues, you can always fall back to Kapt/KSP.
 
+### Value classes
+
+An inline value class is written as its underlying value. This matches kotlinx.serialization.
+
+```kotlin
+@JvmInline value class Name(val value: String)
+
+data class Person(val name: Name)
+// {"name":"Alex"}
+```
+
+Other value classes are written as objects, like regular classes.
+
+If the underlying value is `null`, the value class is written as `null`. When read back, a nullable property gets `null`, and a non-null property fails.
+
 ### Installation
 
 Simply apply the Gradle plugin in your project to use it. You can enable moshi-sealed code gen via the `moshi` 

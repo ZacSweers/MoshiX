@@ -135,6 +135,10 @@ runtime and provided to the underlying Moshi `PolymorphicJsonAdapterFactory.with
 This should usually only be reserved for advanced usage and is not recommended for most cases. You can only use one of
 `@DefaultObject`, `@DefaultNull`, or `@FallbackJsonAdapter` on any given sealed type.
 
+#### Value class subtypes
+
+A subtype can't be an inline value class. An inline value class is written as its underlying value, so it has no place for a type label. Use a regular class or a value class that is not inline. Code gen reports an error, and reflection throws an exception.
+
 ### Installation
 
 Moshi-sealed can be used via reflection or code generation. Note that you must include the 
