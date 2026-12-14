@@ -117,9 +117,13 @@ private val IrClass.isInlineValueClass: Boolean
  */
 @OptIn(UnsafeDuringIrConstructionAPI::class)
 private fun IrType.nonNullInlineClassOrNull(): IrClass? {
-  if (isMarkedNullable()) return null
+  if (isMarkedNullable()) {
+    return null
+  }
   val irClass = classOrNull?.owner ?: return null
-  if (!irClass.isInlineValueClass) return null
+  if (!irClass.isInlineValueClass) {
+    return null
+  }
   return irClass
 }
 
@@ -136,8 +140,12 @@ private fun IrType.inlineClassUnderlying(): InlineClassUnderlying? {
   val irClass = nonNullInlineClassOrNull() ?: return null
   val parameter = irClass.underlyingParameter() ?: return null
   val underlyingType = parameter.type
-  if (underlyingType.classifierOrNull is IrTypeParameterSymbol) return null
-  if (underlyingType.classOrNull?.owner?.isInlineValueClass == true) return null
+  if (underlyingType.classifierOrNull is IrTypeParameterSymbol) {
+    return null
+  }
+  if (underlyingType.classOrNull?.owner?.isInlineValueClass == true) {
+    return null
+  }
   val getter = irClass.getPropertyGetter(parameter.name.asString()) ?: return null
   return InlineClassUnderlying(underlyingType, getter)
 }
