@@ -4,6 +4,12 @@ Changelog
 **Unreleased**
 --------------
 
+- [moshi-ir] **Fix**: Support `@JvmInline` value class constructor parameters with default values. Reading JSON that omits a non-null one, like `val inline: ValueClass = ValueClass(1)`, threw `NullPointerException`. Value classes with a nullable one, like `val inline: ValueClass? = null`, threw `NoSuchMethodError`.
+- [moshi-ir] **Fix**: Support inline value classes declared with Kotlin 2.5.20's `inline` modifier instead of `@JvmInline`. moshi-ir looked for the `@JvmInline` annotation, which these classes do not have during compilation. Reading JSON that omits one of their properties with a default value threw `NoSuchMethodError` or `NullPointerException`.
+- [moshi-ir] **Fix**: Support generic `@JvmInline` value classes, like `value class Box<T>(val value: T)`. Generating an adapter for one crashed the compiler.
+- [moshi-metadata-reflect] **Fix**: Support nullable `@JvmInline` value class constructor parameters with default values that the JVM keeps boxed, like `val inline: ValueClass? = null` where `ValueClass` wraps an `Int`.
+- [moshi-metadata-reflect] **Fix**: Read nullable `@JvmInline` value class properties whose underlying type is nullable, like `var label: Label?` where `Label` wraps a `String?`. 0.39.1 threw `IllegalArgumentException` for non-null values.
+
 0.39.1
 ------
 

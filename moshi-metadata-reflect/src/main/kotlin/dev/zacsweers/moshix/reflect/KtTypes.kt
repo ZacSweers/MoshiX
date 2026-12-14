@@ -89,9 +89,6 @@ internal data class KtParameter(
 
   val isNullable
     get() = km.type.isNullable
-
-  val isValueClass
-    get() = valueClassBoxer != null
 }
 
 internal data class KtConstructor(val type: Class<*>, val kmExecutable: KmExecutable<*>) {
@@ -119,11 +116,12 @@ internal data class KtConstructor(val type: Class<*>, val kmExecutable: KmExecut
       when {
         usePossibleArg -> {
           // If this parameter is a value class, we need to unbox it
+          val unboxer = parameter.valueClassUnboxer
           val actualArg =
-            if (parameter.isValueClass && possibleArg != null) {
+            if (unboxer != null && possibleArg != null) {
               // The possibleArg is the boxed value class instance
               // Call unbox-impl on the instance to get the underlying primitive value
-              parameter.valueClassUnboxer!!.invoke(possibleArg)
+              unboxer.invoke(possibleArg)
             } else {
               possibleArg
             }
@@ -194,17 +192,28 @@ internal data class KtProperty(
    * not the underlying primitive type.
    */
   val javaType: Type
-    get() =
-      if (isValueClass) {
-        // For value classes, return the value class type, not the primitive type
-        val boxerClass = valueClassBoxer!!.declaringClass
-        boxerClass
-      } else {
-        rawJavaType
-      }
+    get() = valueClass ?: rawJavaType
 
-  val isValueClass
-    get() = valueClassBoxer != null
+  private val valueClass: Class<*>? = valueClassBoxer?.declaringClass
+
+  /**
+   * The `box-impl` function to call on values read from the getter (or the field, if there is no
+   * getter), or null if they need no boxing.
+   *
+   * The JVM keeps some inline value class types boxed. For example, a `Label?` that wraps a
+   * `String?` is a boxed `Label` on the JVM. Unboxing it would turn `Label(null)` into `null`.
+   */
+  val readBoxer: Method? = valueClassBoxer?.takeIf {
+    (jvmGetter?.returnType ?: jvmField?.type) != valueClass
+  }
+
+  /**
+   * The `unbox-impl` function to call on values passed to the setter (or the field, if there is no
+   * setter), or null if they need no unboxing. See [readBoxer].
+   */
+  val writeUnboxer: Method? = valueClassUnboxer?.takeIf {
+    (jvmSetter?.parameterTypes?.get(0) ?: jvmField?.type) != valueClass
+  }
 
   val annotations: Set<Annotation> by lazy {
     val set = LinkedHashSet<Annotation>()
