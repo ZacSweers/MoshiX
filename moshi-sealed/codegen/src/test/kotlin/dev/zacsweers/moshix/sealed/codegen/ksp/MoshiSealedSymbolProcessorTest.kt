@@ -162,33 +162,6 @@ class MoshiSealedSymbolProcessorProviderTest {
   }
 
   @Test
-  fun inlineValueClassSubtype() {
-    val source =
-      kotlin(
-        "BaseType.kt",
-        """
-      package test
-      import com.squareup.moshi.JsonClass
-      import dev.zacsweers.moshix.sealed.annotations.TypeLabel
-
-      @JsonClass(generateAdapter = true, generator = "sealed:type")
-      sealed interface BaseType {
-        @TypeLabel("a")
-        class TypeA : BaseType
-        @TypeLabel("b")
-        @JvmInline
-        value class TypeB(val value: Int) : BaseType
-      }
-    """,
-      )
-
-    val result = compile(source)
-    assertThat(result.exitCode).isEqualTo(ExitCode.COMPILATION_ERROR)
-    assertThat(result.messages)
-      .contains("Sealed subtype test.BaseType.TypeB is an inline value class.")
-  }
-
-  @Test
   fun nullAndFallback() {
     val source =
       kotlin(

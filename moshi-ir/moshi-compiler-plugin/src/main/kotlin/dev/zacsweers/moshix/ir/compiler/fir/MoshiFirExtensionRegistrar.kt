@@ -7,7 +7,6 @@ package dev.zacsweers.moshix.ir.compiler.fir
 import dev.zacsweers.metro.compiler.compat.CompatContext
 import dev.zacsweers.moshix.ir.compiler.MoshiDiagnostics
 import org.jetbrains.kotlin.descriptors.ClassKind
-import org.jetbrains.kotlin.descriptors.InlineClassRepresentation
 import org.jetbrains.kotlin.descriptors.Visibilities
 import org.jetbrains.kotlin.descriptors.Visibility
 import org.jetbrains.kotlin.diagnostics.DiagnosticReporter
@@ -38,7 +37,6 @@ import org.jetbrains.kotlin.fir.declarations.utils.isInner
 import org.jetbrains.kotlin.fir.declarations.utils.isJava
 import org.jetbrains.kotlin.fir.declarations.utils.isSealed
 import org.jetbrains.kotlin.fir.declarations.utils.visibility
-import org.jetbrains.kotlin.fir.declarations.valueClassRepresentation
 import org.jetbrains.kotlin.fir.expressions.FirAnnotation
 import org.jetbrains.kotlin.fir.extensions.FirExtensionRegistrar
 import org.jetbrains.kotlin.fir.resolve.fullyExpandedType
@@ -400,13 +398,6 @@ private class FirMoshiDeclarationChecker(
       return
     }
 
-    if (subtype.isInlineValueClass) {
-      subtype.report(
-        "Sealed subtype ${subtype.nameForMessage} is an inline value class. Inline value classes are written without a type label, so they can't be sealed subtypes. Use a regular class or a value class that is not inline."
-      )
-      return
-    }
-
     val mainLabel =
       labelAnnotation.getStringArgumentCompat(LABEL, context.session)
         ?: run {
@@ -461,15 +452,6 @@ private class FirMoshiDeclarationChecker(
     reporter.reportOn(source, MoshiDiagnostics.MOSHI_ERROR, message)
   }
 }
-
-/**
- * Returns true if this is an inline value class, declared with `inline` (Kotlin 2.5.20+) or
- * `@JvmInline`. `valueClassRepresentation` is a FIR API, but its types are in the K1 descriptors
- * package, so lint reports it.
- */
-@Suppress("KotlincFE10")
-private val FirRegularClass.isInlineValueClass: Boolean
-  get() = valueClassRepresentation is InlineClassRepresentation<*>
 
 private class SealedState {
   var hasDefaultObject: Boolean = false

@@ -83,7 +83,7 @@ import org.jetbrains.kotlin.ir.types.createType
 import org.jetbrains.kotlin.ir.types.isMarkedNullable
 import org.jetbrains.kotlin.ir.types.makeNotNull
 import org.jetbrains.kotlin.ir.types.makeNullable
-import org.jetbrains.kotlin.ir.types.typeOrFail
+import org.jetbrains.kotlin.ir.types.typeOrNull
 import org.jetbrains.kotlin.ir.types.typeWith
 import org.jetbrains.kotlin.ir.util.constructors
 import org.jetbrains.kotlin.ir.util.deepCopyWithSymbols
@@ -108,7 +108,7 @@ import org.jetbrains.kotlin.util.OperatorNameConventions
  * types are in the K1 descriptors package, so lint reports it.
  */
 @Suppress("KotlincFE10")
-internal val IrClass.isInlineValueClass: Boolean
+private val IrClass.isInlineValueClass: Boolean
   get() = valueClassRepresentation is InlineClassRepresentation<*>
 
 /**
@@ -229,6 +229,7 @@ internal class MoshiAdapterGenerator(
       )
 
     val ctor = adapterCls.generateConstructor(isGeneric)
+    val optionsField = adapterCls.generateOptionsField(nonTransientProperties)
 
     val adapterProperties = mutableMapOf<DelegateKey, IrField>()
     for (uniqueAdapter in nonTransientProperties.distinctBy { it.delegateKey }) {
@@ -244,31 +245,15 @@ internal class MoshiAdapterGenerator(
     }
 
     adapterCls.generateToStringFun(pluginContext, simpleNames.joinToString("."))
-
-    // An inline value class is written as its underlying value, like kotlinx.serialization. If its
-    // property is ignored, there is no value to write, so it falls back to the object form.
-    val inlineProperty =
-      nonTransientProperties.singleOrNull()?.takeIf { target.irClass.isInlineValueClass }
-    if (inlineProperty != null) {
-      adapterCls.generateToJsonFun(
-        generatedTargetType,
-        nonTransientProperties,
-        adapterProperties,
-        inlineProperty,
-      )
-      adapterCls.generateInlineFromJsonFun(generatedTargetType, inlineProperty, adapterProperties)
-    } else {
-      val optionsField = adapterCls.generateOptionsField(nonTransientProperties)
-      adapterCls.generateToJsonFun(generatedTargetType, nonTransientProperties, adapterProperties)
-      adapterCls.generateFromJsonFun(
-        generatedTargetType,
-        propertyList,
-        nonTransientProperties,
-        targetConstructorParams,
-        adapterProperties,
-        optionsField,
-      )
-    }
+    adapterCls.generateToJsonFun(generatedTargetType, nonTransientProperties, adapterProperties)
+    adapterCls.generateFromJsonFun(
+      generatedTargetType,
+      propertyList,
+      nonTransientProperties,
+      targetConstructorParams,
+      adapterProperties,
+      optionsField,
+    )
 
     return adapterCls
   }
@@ -369,16 +354,11 @@ internal class MoshiAdapterGenerator(
       }
   }
 
-  /**
-   * Generates `toJson`. If [inlineProperty] is set, the target is an inline value class, and this
-   * writes only that property's value with no enclosing object.
-   */
   @OptIn(UnsafeDuringIrConstructionAPI::class)
   private fun IrClass.generateToJsonFun(
     generatedTargetType: IrType,
     nonTransientProperties: List<PropertyGenerator>,
     adapterProperties: Map<DelegateKey, IrField>,
-    inlineProperty: PropertyGenerator? = null,
   ): IrFunction {
     return addOverride(
         FqName("com.squareup.moshi.JsonAdapter"),
@@ -424,9 +404,16 @@ internal class MoshiAdapterGenerator(
                 irImplicitCast(irGet(value), generatedTargetType.makeNotNull()),
                 "castValue",
               )
-            // adapter.toJson(writer, value.prop)
-            fun writeProperty(property: PropertyGenerator) =
-              irCall(moshiSymbols.jsonAdapter.getSimpleFunction("toJson")!!).apply {
+            +irCall(moshiSymbols.jsonWriter.getSimpleFunction("beginObject")!!).apply {
+              arguments[0] = irGet(writer)
+            }
+            for (property in nonTransientProperties) {
+              +irCall(moshiSymbols.jsonWriter.getSimpleFunction("name")!!).apply {
+                arguments[0] = irGet(writer)
+                arguments[1] = irString(property.jsonName)
+              }
+              // adapter.toJson(writer, value.prop)
+              +irCall(moshiSymbols.jsonAdapter.getSimpleFunction("toJson")!!).apply {
                 // adapter.
                 arguments[0] =
                   irGetField(
@@ -441,93 +428,11 @@ internal class MoshiAdapterGenerator(
                     arguments[0] = irGet(castValue)
                   }
               }
-            if (inlineProperty != null) {
-              +writeProperty(inlineProperty)
-            } else {
-              +irCall(moshiSymbols.jsonWriter.getSimpleFunction("beginObject")!!).apply {
-                arguments[0] = irGet(writer)
-              }
-              for (property in nonTransientProperties) {
-                +irCall(moshiSymbols.jsonWriter.getSimpleFunction("name")!!).apply {
-                  arguments[0] = irGet(writer)
-                  arguments[1] = irString(property.jsonName)
-                }
-                +writeProperty(property)
-              }
-              +irCall(moshiSymbols.jsonWriter.getSimpleFunction("endObject")!!).apply {
-                arguments[0] = irGet(writer)
-              }
+            }
+            +irCall(moshiSymbols.jsonWriter.getSimpleFunction("endObject")!!).apply {
+              arguments[0] = irGet(writer)
             }
             +irReturnUnit()
-          }
-      }
-  }
-
-  /**
-   * Generates `fromJson` for an inline value class. It reads the underlying value with [property]'s
-   * adapter and passes it to the constructor. A null value is an error if the underlying type is
-   * not nullable.
-   */
-  @OptIn(UnsafeDuringIrConstructionAPI::class)
-  private fun IrClass.generateInlineFromJsonFun(
-    generatedTargetType: IrType,
-    property: PropertyGenerator,
-    adapterProperties: Map<DelegateKey, IrField>,
-  ): IrFunction {
-    return addOverride(
-        FqName("com.squareup.moshi.JsonAdapter"),
-        Name.identifier("fromJson").identifier,
-        pluginContext.irBuiltIns.anyNType,
-        modality = Modality.OPEN,
-      ) { function ->
-        function.nonDispatchParameters.size == 1 &&
-          function.nonDispatchParameters[0].type.classifierOrFail == moshiSymbols.jsonReader
-      }
-      .apply {
-        val readerParam = addValueParameter {
-          name = Name.identifier("reader")
-          type = irType(ClassId.fromString("com/squareup/moshi/JsonReader"))
-        }
-        body =
-          DeclarationIrBuilder(pluginContext, symbol).irBlockBody {
-            val value =
-              irTemporary(
-                irCall(
-                    moshiSymbols.jsonAdapter.getSimpleFunction("fromJson")!!,
-                    type = property.target.type.makeNullable(),
-                  )
-                  .apply {
-                    arguments[0] =
-                      irGetField(
-                        irGet(dispatchReceiverParameter!!),
-                        adapterProperties.getValue(property.delegateKey),
-                      )
-                    arguments[1] = irGet(readerParam)
-                  },
-                nameHint = "value",
-              )
-            if (!property.delegateKey.nullable) {
-              +irIfThen(
-                condition = irEqualsNull(irGet(value)),
-                thenPart =
-                  irThrow(
-                    irCall(moshiSymbols.moshiUtil.getSimpleFunction("unexpectedNull")!!).apply {
-                      arguments[0] = irString(property.localName)
-                      arguments[1] = irString(property.jsonName)
-                      arguments[2] = irGet(readerParam)
-                    }
-                  ),
-              )
-            }
-            +irReturn(
-              irCall(target.constructor.irConstructor.symbol, generatedTargetType).apply {
-                // The JVM inline class lowering needs the class type arguments of a generic class.
-                (generatedTargetType as IrSimpleType).arguments.forEachIndexed { i, argument ->
-                  typeArguments[i] = argument.typeOrFail
-                }
-                arguments[0] = irImplicitCast(irGet(value), property.target.type)
-              }
-            )
           }
       }
   }
@@ -712,10 +617,13 @@ internal class MoshiAdapterGenerator(
                     type = generatedTargetType,
                     condition = wasPresent,
                     // Value was present - invoke constructor with the value
-                    thenPart = irCall(standardConstructor).apply { arguments[0] = irGet(localVar) },
+                    thenPart =
+                      irCallTargetConstructor(standardConstructor, generatedTargetType).apply {
+                        arguments[0] = irGet(localVar)
+                      },
                     // Value was absent - invoke constructor without arguments (uses default)
                     elsePart =
-                      irCall(standardConstructor).apply {
+                      irCallTargetConstructor(standardConstructor, generatedTargetType).apply {
                         // Don't set any arguments - this invokes the no-arg constructor
                         // which will use the default value
                       },
@@ -763,6 +671,7 @@ internal class MoshiAdapterGenerator(
                   if (hasIgnoredProperties) {
                     constructorCall(
                       defaultsConstructor,
+                      generatedTargetType,
                       localVars,
                       components,
                       bitMasks,
@@ -786,6 +695,7 @@ internal class MoshiAdapterGenerator(
                       thenPart =
                         constructorCall(
                           standardConstructor,
+                          generatedTargetType,
                           localVars,
                           components,
                           bitMasks,
@@ -795,6 +705,7 @@ internal class MoshiAdapterGenerator(
                       elsePart =
                         constructorCall(
                           defaultsConstructor,
+                          generatedTargetType,
                           localVars,
                           components,
                           bitMasks,
@@ -807,6 +718,7 @@ internal class MoshiAdapterGenerator(
                 // Invoke the standard constructor (no defaults or value class without defaults)
                 constructorCall(
                   standardConstructor,
+                  generatedTargetType,
                   localVars,
                   components,
                   bitMasks,
@@ -1041,14 +953,30 @@ internal class MoshiAdapterGenerator(
         },
     )
 
+  /**
+   * Calls a constructor of the target class with the class type arguments of [targetType]. The JVM
+   * inline class lowering fails on a call to a generic inline value class constructor that has no
+   * type arguments.
+   */
+  private fun IrBuilderWithScope.irCallTargetConstructor(
+    constructor: IrConstructorSymbol,
+    targetType: IrType,
+  ) =
+    irCall(constructor).apply {
+      (targetType as? IrSimpleType)?.arguments?.forEachIndexed { i, argument ->
+        argument.typeOrNull?.let { typeArguments[i] = it }
+      }
+    }
+
   private fun IrBuilderWithScope.constructorCall(
     constructor: IrConstructorSymbol,
+    targetType: IrType,
     localVars: Map<String, IrVariable>,
     components: List<FromJsonComponent>,
     bitMasks: List<IrVariable>,
     useDefaultsConstructor: Boolean,
   ) =
-    irCall(constructor).apply {
+    irCallTargetConstructor(constructor, targetType).apply {
       var lastIndex = 0
       for (input in components.filterIsInstance<ParameterComponent>()) {
         lastIndex = input.parameter.index

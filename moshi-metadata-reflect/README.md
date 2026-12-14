@@ -22,21 +22,6 @@ val moshi = Moshi.Builder()
   .build()
 ```
 
-## Value classes
-
-An inline value class is written as its underlying value. This matches kotlinx.serialization.
-
-```kotlin
-@JvmInline value class Name(val value: String)
-
-data class Person(val name: Name)
-// {"name":"Alex"}
-```
-
-Other value classes are written as objects, like regular classes.
-
-If the underlying value is `null`, the value class is written as `null`. When read back, a nullable property gets `null`, and a non-null property fails.
-
 ## Motivation
 
 Kotlin-reflect has been a long-standing thorn for `KotlinJsonAdapter` for a number of reasons:

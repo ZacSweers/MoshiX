@@ -452,18 +452,6 @@ private class MoshiSealedSymbolProcessor(environment: SymbolProcessorEnvironment
       )
     }
 
-    // An inline value class is declared with `inline` (Kotlin 2.5.20+) or `@JvmInline`.
-    val isInline =
-      Modifier.INLINE in subtype.modifiers ||
-        subtype.annotations.any { it.shortName.asString() == "JvmInline" }
-    if (isInline) {
-      logger.error(
-        "Sealed subtype $className is an inline value class. Inline value classes are written without a type label, so they can't be sealed subtypes. Use a regular class or a value class that is not inline.",
-        subtype,
-      )
-      return null
-    }
-
     return Subtype.ClassType(className, labels)
   }
 }
