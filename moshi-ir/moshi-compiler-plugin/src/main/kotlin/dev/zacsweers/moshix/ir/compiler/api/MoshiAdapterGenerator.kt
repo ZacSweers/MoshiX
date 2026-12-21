@@ -75,7 +75,6 @@ import org.jetbrains.kotlin.ir.declarations.IrVariable
 import org.jetbrains.kotlin.ir.expressions.IrExpression
 import org.jetbrains.kotlin.ir.expressions.addArgument
 import org.jetbrains.kotlin.ir.symbols.IrConstructorSymbol
-import org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI
 import org.jetbrains.kotlin.ir.types.IrSimpleType
 import org.jetbrains.kotlin.ir.types.IrType
 import org.jetbrains.kotlin.ir.types.IrTypeArgument
@@ -121,7 +120,6 @@ private val IrClass.isInlineValueClass: Boolean
  * Returns the inline value class that this non-null type refers to, or null. Nullable types return
  * null because the backend can pass a null value for them without unboxing it.
  */
-@OptIn(UnsafeDuringIrConstructionAPI::class)
 private fun IrType.nonNullInlineClassOrNull(): IrClass? {
   if (isMarkedNullable()) {
     return null
@@ -167,7 +165,6 @@ private fun IrType.isDefinitelyNotNull(): Boolean =
  * [constructor] is its primary constructor. Such a class is written as an object, because it has no
  * value to write.
  */
-@OptIn(UnsafeDuringIrConstructionAPI::class)
 private fun IrClass.hasIgnoredUnderlyingProperty(constructor: IrConstructor): Boolean {
   val parameter = constructor.nonDispatchParameters.singleOrNull() ?: return false
   if (parameter.jsonIgnore()) {
@@ -324,7 +321,6 @@ internal class MoshiAdapterGenerator(
     return adapterCls
   }
 
-  @OptIn(UnsafeDuringIrConstructionAPI::class)
   private fun IrClass.generateConstructor(isGeneric: Boolean): IrConstructor {
     val adapterCls = this
     val ctor =
@@ -424,7 +420,6 @@ internal class MoshiAdapterGenerator(
    * Generates `toJson`. If [inlineProperty] is set, the target is an inline value class, and this
    * writes only that property's value with no enclosing object.
    */
-  @OptIn(UnsafeDuringIrConstructionAPI::class)
   private fun IrClass.generateToJsonFun(
     generatedTargetType: IrType,
     nonTransientProperties: List<PropertyGenerator>,
@@ -523,7 +518,6 @@ internal class MoshiAdapterGenerator(
    * the adapter is looked up through `Moshi`. See [nullUnderlyingInstance] for how properties of
    * other classes read one.
    */
-  @OptIn(UnsafeDuringIrConstructionAPI::class)
   private fun IrClass.generateInlineFromJsonFun(
     generatedTargetType: IrType,
     property: PropertyGenerator,
@@ -582,7 +576,6 @@ internal class MoshiAdapterGenerator(
       }
   }
 
-  @OptIn(UnsafeDuringIrConstructionAPI::class)
   private fun IrClass.generateFromJsonFun(
     generatedTargetType: IrType,
     propertyList: List<PropertyGenerator>,
@@ -936,7 +929,6 @@ internal class MoshiAdapterGenerator(
       }
   }
 
-  @OptIn(UnsafeDuringIrConstructionAPI::class)
   private fun IrBuilderWithScope.buildWhileHasNextLoop(
     fieldsHolder: IrValueParameter,
     optionsField: IrField,
@@ -1122,7 +1114,6 @@ internal class MoshiAdapterGenerator(
   // TODO currently this creates an exception and just steals its message,
   //  would be nice if we had a separate utility? Not a big deal regardless
   //  since we're gonna error at the end anyway
-  @OptIn(UnsafeDuringIrConstructionAPI::class)
   private fun IrBuilderWithScope.addError(
     errors: IrVariable,
     property: PropertyGenerator,
@@ -1183,7 +1174,6 @@ internal class MoshiAdapterGenerator(
    * Callers must not use this for a property with JSON qualifiers. See
    * [nullUnderlyingInstanceOrNull].
    */
-  @OptIn(UnsafeDuringIrConstructionAPI::class)
   private fun IrBuilderWithScope.nullUnderlyingInstance(type: IrType): IrExpression? {
     if (!inlineValueClasses) {
       return null

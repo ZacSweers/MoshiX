@@ -11,7 +11,6 @@ import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
 import org.jetbrains.kotlin.descriptors.DescriptorVisibilities
 import org.jetbrains.kotlin.ir.declarations.IrClass
 import org.jetbrains.kotlin.ir.declarations.IrDeclaration
-import org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI
 import org.jetbrains.kotlin.ir.util.defaultType
 import org.jetbrains.kotlin.ir.util.nonDispatchParameters
 import org.jetbrains.kotlin.ir.util.parentClassOrNull
@@ -60,7 +59,6 @@ internal fun targetType(
   )
 }
 
-@OptIn(UnsafeDuringIrConstructionAPI::class)
 internal fun primaryConstructor(targetType: IrClass): TargetConstructor {
   val primaryConstructor = targetType.primaryConstructor!!
 
@@ -83,7 +81,6 @@ internal fun primaryConstructor(targetType: IrClass): TargetConstructor {
   return TargetConstructor(primaryConstructor, parameters)
 }
 
-@OptIn(UnsafeDuringIrConstructionAPI::class)
 private fun declaredProperties(
   constructor: TargetConstructor,
   classDecl: IrClass,
