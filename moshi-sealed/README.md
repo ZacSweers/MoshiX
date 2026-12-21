@@ -74,6 +74,10 @@ assertThat(functionSpec).isEqualTo(FunctionSpec(
 ))
 ```
 
+#### Value class subtypes
+
+moshi-ir and moshi-metadata-reflect write an inline value class as its underlying value, so it has no place for a type label. With them, a subtype can't be an inline value class. moshi-ir reports an error, and `MetadataKotlinJsonAdapterFactory` throws an exception. Use a regular class or a value class that is not inline, or set their `inlineValueClasses` option to `false`.
+
 ### Nested sealed types
 
 In some cases, it's useful to have more than one level of sealed types that share the same label key.

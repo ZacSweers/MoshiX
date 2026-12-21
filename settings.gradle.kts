@@ -61,6 +61,7 @@ include(
   ":moshi-ir:moshi-compiler-plugin",
   ":moshi-ir:moshi-kotlin-tests",
   ":moshi-ir:moshi-kotlin-tests:extra-moshi-test-module",
+  ":moshi-ir:moshi-kotlin-tests:inline-value-classes-disabled",
   ":moshi-metadata-reflect",
   ":moshi-sealed:codegen",
   ":moshi-sealed:java-sealed-reflect",

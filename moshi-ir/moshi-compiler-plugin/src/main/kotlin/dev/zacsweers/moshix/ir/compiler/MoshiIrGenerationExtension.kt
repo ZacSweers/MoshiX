@@ -13,6 +13,7 @@ import org.jetbrains.kotlin.name.ClassId
 internal class MoshiIrGenerationExtension(
   private val generatedAnnotationName: ClassId?,
   private val enableSealed: Boolean,
+  private val inlineValueClasses: Boolean,
   private val compatContext: CompatContext,
 ) : IrGenerationExtension, CompatContext by compatContext {
 
@@ -34,6 +35,7 @@ internal class MoshiIrGenerationExtension(
         pluginContext,
         generatedAnnotation,
         enableSealed,
+        inlineValueClasses,
         deferred,
         compatContext,
       )

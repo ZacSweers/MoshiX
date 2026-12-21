@@ -21,6 +21,8 @@ public class MoshiComponentRegistrar : CompilerPluginRegistrar() {
   override fun ExtensionStorage.registerExtensions(configuration: CompilerConfiguration) {
     if (configuration[KEY_ENABLED] == false) return
     val enableSealed = configuration[KEY_ENABLE_SEALED] == true
+    // On unless the option turns it off.
+    val inlineValueClasses = configuration[KEY_INLINE_VALUE_CLASSES] != false
 
     val fqGeneratedAnnotation = configuration[KEY_GENERATED_ANNOTATION]?.let(ClassId::fromString)
     val compatContext =
@@ -35,9 +37,16 @@ public class MoshiComponentRegistrar : CompilerPluginRegistrar() {
       }
 
     with(compatContext) {
-      registerFirExtensionCompat(MoshiFirExtensionRegistrar(enableSealed, compatContext))
+      registerFirExtensionCompat(
+        MoshiFirExtensionRegistrar(enableSealed, inlineValueClasses, compatContext)
+      )
       registerIrExtensionCompat(
-        MoshiIrGenerationExtension(fqGeneratedAnnotation, enableSealed, compatContext)
+        MoshiIrGenerationExtension(
+          fqGeneratedAnnotation,
+          enableSealed,
+          inlineValueClasses,
+          compatContext,
+        )
       )
     }
   }

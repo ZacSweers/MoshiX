@@ -4,6 +4,7 @@ package dev.zacsweers.moshix.reflect
 
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonAdapter
+import com.squareup.moshi.JsonClass
 import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.JsonReader
 import com.squareup.moshi.JsonWriter
@@ -44,6 +45,37 @@ private val KOTLIN_METADATA = Metadata::class.java
 internal val ABSENT_VALUE = Any()
 
 /**
+ * Encodes an inline value class as the JSON value of its underlying property, like
+ * kotlinx.serialization. Decoding reads that value and passes it to the primary constructor.
+ *
+ * A `null` underlying value is written as a JSON `null`. The `nullSafe()` wrapper reads that back
+ * as a `null` reference. [KotlinJsonAdapter] turns it back into an instance for a non-null
+ * property. See [nullUnderlyingInstanceFactory].
+ */
+internal class InlineValueClassJsonAdapter<T>(
+  private val constructor: KtConstructor,
+  private val binding: KotlinJsonAdapter.Binding<T, Any?>,
+) : JsonAdapter<T>() {
+
+  override fun fromJson(reader: JsonReader): T {
+    val value = binding.adapter.fromJson(reader)
+    if (value == null && !binding.property.km.returnType.isNullable) {
+      throw unexpectedNull(binding.property.name, binding.jsonName, reader)
+    }
+    return constructor.callBy(IndexedParameterMap(constructor.parameters, arrayOf(value)))
+  }
+
+  override fun toJson(writer: JsonWriter, value: T?) {
+    if (value == null) {
+      throw NullPointerException("value == null")
+    }
+    binding.adapter.toJson(writer, binding.get(value))
+  }
+
+  override fun toString() = "InlineValueClassJsonAdapter(${constructor.type.canonicalName})"
+}
+
+/**
  * This class encodes Kotlin classes using their properties. It decodes them by first invoking the
  * constructor, and then by setting any additional properties that exist, if any.
  */
@@ -77,7 +109,12 @@ internal class KotlinJsonAdapter<T>(
       values[propertyIndex] = binding.adapter.fromJson(reader)
 
       if (values[propertyIndex] == null && !binding.property.km.returnType.isNullable) {
-        throw unexpectedNull(binding.property.name, binding.jsonName, reader)
+        // A JSON null is the bare form of an inline value class instance whose underlying value
+        // is null.
+        val nullUnderlyingInstance =
+          binding.nullUnderlyingInstance
+            ?: throw unexpectedNull(binding.property.name, binding.jsonName, reader)
+        values[propertyIndex] = nullUnderlyingInstance()
       }
     }
     reader.endObject()
@@ -87,10 +124,21 @@ internal class KotlinJsonAdapter<T>(
       if (values[i] === ABSENT_VALUE) {
         val param = constructor.parameters[i]
         if (!param.declaresDefaultValue) {
-          if (!param.isNullable) {
-            throw missingProperty(constructor.parameters[i].name, allBindings[i]?.jsonName, reader)
+          if (param.isNullable) {
+            values[i] = null // Replace absent with null.
+          } else {
+            // Moshi leaves a null value out of the JSON by default, and a JSON null is the bare
+            // form of an inline value class instance whose underlying value is null. So an absent
+            // value reads as that instance.
+            val nullUnderlyingInstance =
+              allBindings[i]?.nullUnderlyingInstance
+                ?: throw missingProperty(
+                  constructor.parameters[i].name,
+                  allBindings[i]?.jsonName,
+                  reader,
+                )
+            values[i] = nullUnderlyingInstance()
           }
-          values[i] = null // Replace absent with null.
         }
       }
     }
@@ -129,6 +177,11 @@ internal class KotlinJsonAdapter<T>(
     val adapter: JsonAdapter<P>,
     val property: KtProperty,
     val propertyIndex: Int = property.parameter?.index ?: -1,
+    /**
+     * Creates the value to use when a non-null property reads a JSON `null` or has no value in the
+     * JSON, or null if those are errors. See [nullUnderlyingInstanceFactory].
+     */
+    val nullUnderlyingInstance: (() -> Any)? = null,
   ) {
 
     fun get(value: K): Any? {
@@ -195,7 +248,21 @@ private class DeclaredProperty(
   }
 }
 
-public class MetadataKotlinJsonAdapterFactory : JsonAdapter.Factory {
+/**
+ * A [JsonAdapter.Factory] that reads and writes Kotlin classes with Kotlin metadata.
+ *
+ * If [inlineValueClasses] is true, an inline value class is read and written as its underlying
+ * value, like kotlinx.serialization. `Name("Alex")` is `"Alex"`. If it is false, an inline value
+ * class is read and written as a JSON object, like MoshiX 0.39.1 and earlier. `Name("Alex")` is
+ * `{"value":"Alex"}`. The false setting is a temporary aid for migration and will be removed in a
+ * later release.
+ */
+public class MetadataKotlinJsonAdapterFactory(private val inlineValueClasses: Boolean) :
+  JsonAdapter.Factory {
+
+  /** Creates a factory that writes inline value classes as their underlying value. */
+  public constructor() : this(inlineValueClasses = true)
+
   override fun create(type: Type, annotations: Set<Annotation>, moshi: Moshi): JsonAdapter<*>? {
     if (annotations.isNotEmpty()) return null
 
@@ -324,8 +391,23 @@ public class MetadataKotlinJsonAdapterFactory : JsonAdapter.Factory {
           property.name,
         )
 
+      val nullUnderlyingInstance =
+        if (inlineValueClasses) {
+          nullUnderlyingInstanceFactory(
+            property.returnType,
+            declaredProperty.declaringClass.classLoader,
+          )
+        } else {
+          null
+        }
       bindingsByName[property.name] =
-        KotlinJsonAdapter.Binding(name, jsonAnnotation?.name ?: name, adapter, ktProperty)
+        KotlinJsonAdapter.Binding(
+          name,
+          jsonAnnotation?.name ?: name,
+          adapter,
+          ktProperty,
+          nullUnderlyingInstance = nullUnderlyingInstance,
+        )
     }
 
     val bindings = ArrayList<KotlinJsonAdapter.Binding<Any, Any?>?>()
@@ -344,8 +426,42 @@ public class MetadataKotlinJsonAdapterFactory : JsonAdapter.Factory {
     }
 
     val nonIgnoredBindings = bindings.filterNotNull()
+    // The underlying property of an inline value class that is written as a bare value. If the
+    // property is transient or ignored, there is no value to write, so the class keeps the object
+    // form.
+    val inlineBinding =
+      if (inlineValueClasses && kmClass.isInlineValueClass) {
+        bindings.firstOrNull()
+      } else {
+        null
+      }
+    if (inlineBinding != null) {
+      // A bare value has no JSON object to hold a moshi-sealed type label.
+      val sealedSupertype = rawType.sealedJsonSupertype()
+      require(sealedSupertype == null) {
+        "Sealed subtype ${rawType.name} of ${sealedSupertype?.name} is an inline value class. Inline value classes are written without a type label, so they can't be sealed subtypes. Use a regular class or a value class that is not inline, or pass inlineValueClasses = false to MetadataKotlinJsonAdapterFactory."
+      }
+      return InlineValueClassJsonAdapter<Any>(ktConstructor, inlineBinding).nullSafe()
+    }
     val options = JsonReader.Options.of(*nonIgnoredBindings.map { it.name }.toTypedArray())
     return KotlinJsonAdapter(ktConstructor, bindings, nonIgnoredBindings, options).nullSafe()
+  }
+
+  /**
+   * Returns the supertype of this class that moshi-sealed reads and writes with a type label, or
+   * null if there is none. That is a supertype with `@JsonClass(generator = "sealed:...")`.
+   */
+  private fun Class<*>.sealedJsonSupertype(): Class<*>? {
+    for (supertype in listOfNotNull(superclass) + interfaces) {
+      val generator = supertype.getAnnotation(JsonClass::class.java)?.generator
+      if (generator?.startsWith("sealed:") == true) {
+        return supertype
+      }
+      supertype.sealedJsonSupertype()?.let {
+        return it
+      }
+    }
+    return null
   }
 
   private infix fun KmType?.valueEquals(other: KmType?): Boolean {

@@ -18,6 +18,7 @@ class MoshiGradleSubplugin : KotlinCompilerPluginSupportPlugin {
     const val KEY_ENABLED = "enabled"
     const val KEY_SEALED = "enableSealed"
     const val KEY_GENERATED_ANNOTATION = "generatedAnnotation"
+    const val KEY_INLINE_VALUE_CLASSES = "inlineValueClasses"
 
     val SUPPORTED_PLATFORMS = setOf(KotlinPlatformType.androidJvm, KotlinPlatformType.jvm)
   }
@@ -79,6 +80,12 @@ class MoshiGradleSubplugin : KotlinCompilerPluginSupportPlugin {
       buildList {
         add(SubpluginOption(key = KEY_ENABLED, value = extension.enabled.get().toString()))
         add(SubpluginOption(key = KEY_SEALED, value = enableSealed.toString()))
+        add(
+          SubpluginOption(
+            key = KEY_INLINE_VALUE_CLASSES,
+            value = extension.inlineValueClasses.get().toString(),
+          )
+        )
         if (generatedAnnotation != null) {
           add(SubpluginOption(key = KEY_GENERATED_ANNOTATION, value = generatedAnnotation))
         }

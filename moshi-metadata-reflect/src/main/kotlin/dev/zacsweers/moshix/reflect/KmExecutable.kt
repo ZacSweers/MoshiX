@@ -7,6 +7,7 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import kotlin.metadata.KmClass
 import kotlin.metadata.KmClassifier
+import kotlin.metadata.KmType
 import kotlin.metadata.KmValueParameter
 import kotlin.metadata.declaresDefaultValue
 import kotlin.metadata.isDefinitelyNonNull
@@ -322,6 +323,47 @@ private fun KmClass.hasNullableUpperBound(id: Int): Boolean {
 }
 
 /**
+ * Returns a function that creates an instance of the inline value class type [type] whose
+ * underlying value is `null`, like `Label(null)`. Returns null if [type] is nullable, is not an
+ * inline value class, or has an underlying type that cannot hold `null`.
+ *
+ * An inline value class with a `null` underlying value is written as a JSON `null` when it is
+ * written as a bare value. Adapters from `Moshi` are null-safe and read that back as a `null`
+ * reference, so the adapter of the enclosing class replaces it with this instance for a non-null
+ * property. This matches kotlinx.serialization. `JsonWriter` leaves null values out by default, so
+ * the adapter also uses this instance for a required property that has no value in the JSON.
+ *
+ * The function calls the primary constructor, so it runs the class's `init` blocks.
+ */
+internal fun nullUnderlyingInstanceFactory(type: KmType, classLoader: ClassLoader): (() -> Any)? {
+  if (type.isNullable) {
+    return null
+  }
+  val inlineClass = loadInlineValueClass(type.classifier, classLoader) ?: return null
+  val underlying = inlineClass.km.inlineClassUnderlyingType ?: return null
+  // Creates the underlying value if it is another inline value class, like the `Label(null)` in
+  // `Outer(Label(null))`. Null means that the underlying value is `null` itself.
+  val classifier = underlying.classifier
+  val nested: (() -> Any)? =
+    if (underlying.isNullable) {
+      null
+    } else if (classifier is KmClassifier.TypeParameter) {
+      // The type argument of this use of the class replaces the type parameter.
+      val index = inlineClass.km.typeParameters.indexOfFirst { it.id == classifier.id }
+      if (type.arguments.getOrNull(index)?.type?.isNullable != true) {
+        return null
+      }
+      null
+    } else {
+      nullUnderlyingInstanceFactory(underlying, inlineClass.jvmClass.classLoader) ?: return null
+    }
+  val constructor = KtConstructor.primary(inlineClass.jvmClass, inlineClass.km) ?: return null
+  return {
+    constructor.callBy(IndexedParameterMap(constructor.parameters, arrayOf(nested?.invoke())))
+  }
+}
+
+/**
  * Returns true if these parameter types end with a `DefaultConstructorMarker`. Defaults executables
  * have one, and so do executables that Kotlin mangles because they take inline value class
  * parameters. The callers pass `null` for it.
@@ -336,5 +378,5 @@ private fun Array<Class<*>>.endsWithMarker(): Boolean =
  * Full value classes, including ones with a single property, report `isValue` but compile to
  * regular JVM classes with a real constructor and no box-impl/unbox-impl functions.
  */
-private val KmClass.isInlineValueClass: Boolean
+internal val KmClass.isInlineValueClass: Boolean
   get() = isValue && inlineClassUnderlyingPropertyName != null
