@@ -14,11 +14,13 @@ import com.squareup.moshi.internal.Util.missingProperty
 import com.squareup.moshi.internal.Util.resolve
 import com.squareup.moshi.internal.Util.unexpectedNull
 import com.squareup.moshi.rawType
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.lang.reflect.Type
 import kotlin.metadata.ClassKind
 import kotlin.metadata.KmClass
 import kotlin.metadata.KmFlexibleTypeUpperBound
+import kotlin.metadata.KmProperty
 import kotlin.metadata.KmType
 import kotlin.metadata.KmTypeProjection
 import kotlin.metadata.Modality
@@ -172,6 +174,27 @@ internal class KotlinJsonAdapter<T>(
   }
 }
 
+/** A property and the class that declares it. [kmClass] is the metadata of [declaringClass]. */
+private class DeclaredProperty(
+  val km: KmProperty,
+  val declaringClass: Class<*>,
+  val kmClass: KmClass,
+) {
+  /**
+   * Returns the declared type of this property with its type arguments if it is a generic inline
+   * value class, or null. [boxer] is the `box-impl` function of the property's inline value class.
+   */
+  fun genericValueClassType(boxer: Method?): Type? {
+    val valueClass = boxer?.declaringClass ?: return null
+    if (valueClass.typeParameters.isEmpty()) {
+      return null
+    }
+    return km.returnType.toJavaType(valueClass.classLoader) { id ->
+      typeVariableOf(declaringClass, kmClass, id)
+    }
+  }
+}
+
 public class MetadataKotlinJsonAdapterFactory : JsonAdapter.Factory {
   override fun create(type: Type, annotations: Set<Annotation>, moshi: Moshi): JsonAdapter<*>? {
     if (annotations.isNotEmpty()) return null
@@ -217,21 +240,30 @@ public class MetadataKotlinJsonAdapterFactory : JsonAdapter.Factory {
 
     val ktConstructor = KtConstructor.primary(rawType, kmClass) ?: return null
 
+    // Each property with the class that declares it, which owns the type parameters that the
+    // property's type can use.
     val allPropertiesSequence =
-      kmClass.properties.asSequence() +
+      kmClass.properties.asSequence().map { DeclaredProperty(it, rawType, kmClass) } +
         generateSequence(rawType) { it.superclass }
-          .mapNotNull { it.header()?.toKmClass() }
-          .flatMap { it.properties.asSequence() }
-          .filterNot {
-            it.visibility == Visibility.PRIVATE || it.visibility == Visibility.PRIVATE_TO_THIS
+          .mapNotNull { declaringClass ->
+            declaringClass.header()?.toKmClass()?.let { declaringClass to it }
           }
-          .filter { it.isVar }
+          .flatMap { (declaringClass, declaringKmClass) ->
+            declaringKmClass.properties.asSequence().map {
+              DeclaredProperty(it, declaringClass, declaringKmClass)
+            }
+          }
+          .filterNot {
+            it.km.visibility == Visibility.PRIVATE || it.km.visibility == Visibility.PRIVATE_TO_THIS
+          }
+          .filter { it.km.isVar }
 
     val signatureSearcher = JvmSignatureSearcher(rawType)
     val bindingsByName = LinkedHashMap<String, KotlinJsonAdapter.Binding<Any, Any?>>()
     val parametersByName = ktConstructor.parameters.associateBy { it.name }
 
-    for (property in allPropertiesSequence.distinctBy { it.name }) {
+    for (declaredProperty in allPropertiesSequence.distinctBy { it.km.name }) {
+      val property = declaredProperty.km
       val propertyField = signatureSearcher.field(property)
       val ktParameter = parametersByName[property.name]
 
@@ -266,6 +298,7 @@ public class MetadataKotlinJsonAdapterFactory : JsonAdapter.Factory {
           parameter = ktParameter,
           valueClassBoxer = propertyValueClassBoxer,
           valueClassUnboxer = propertyValueClassUnboxer,
+          valueClassType = declaredProperty.genericValueClassType(propertyValueClassBoxer),
         )
       val allAnnotations = ktProperty.annotations.toMutableList()
       val jsonAnnotation = allAnnotations.filterIsInstance<Json>().firstOrNull()

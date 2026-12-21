@@ -170,6 +170,12 @@ internal data class KtProperty(
   val parameter: KtParameter?,
   val valueClassBoxer: Method? = null,
   val valueClassUnboxer: Method? = null,
+  /**
+   * The declared type of a generic inline value class property, with its type arguments. It is read
+   * from Kotlin metadata, and is null if this is not such a property or the type has no known Java
+   * type.
+   */
+  val valueClassType: Type? = null,
 ) {
   init {
     jvmField?.isAccessible = true
@@ -192,9 +198,9 @@ internal data class KtProperty(
    * The Java type for this property. For inline value classes, this returns the value class type,
    * not the underlying type.
    *
-   * If the JVM stores the boxed value class, this is the declared type with its type arguments. If
-   * the JVM stores the underlying value, the type arguments of a generic inline value class are not
-   * available, and this is the raw value class.
+   * If the JVM stores the boxed value class, this is the type in the JVM signature. If the JVM
+   * stores the underlying value, the signature has no type arguments for a generic inline value
+   * class. This is then [valueClassType], or the raw value class if that is null.
    */
   val javaType: Type
     get() {
@@ -202,7 +208,7 @@ internal data class KtProperty(
       return if (Types.getRawType(rawJavaType) == valueClass) {
         rawJavaType
       } else {
-        valueClass
+        valueClassType ?: valueClass
       }
     }
 

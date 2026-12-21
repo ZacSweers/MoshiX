@@ -1838,27 +1838,98 @@ class KotlinJsonAdapterTest {
     val nonNullBox: NonNullGenericInlineValueClass<String> = NonNullGenericInlineValueClass("b"),
   )
 
-  /**
-   * A non-null generic inline value class property has no type argument at runtime, so this test
-   * uses adapters for the raw value classes. It checks that the adapter finds and calls the
-   * defaults constructor, which takes a boxed `box` and an unboxed `nonNullBox`.
-   */
+  /** The defaults constructor takes a boxed `box` and an unboxed `nonNullBox`. */
   @Test
   fun genericInlineValueClassDefaults() {
-    val moshi =
-      Moshi.Builder()
-        .add(GenericInlineValueClass::class.java, GenericInlineValueClassAdapter())
-        .add(NonNullGenericInlineValueClass::class.java, NonNullGenericInlineValueClassAdapter())
-        .add(MetadataKotlinJsonAdapterFactory())
-        .build()
+    val moshi = Moshi.Builder().add(MetadataKotlinJsonAdapterFactory()).build()
     val adapter = moshi.adapter<GenericInlineDefaults>()
 
-    val json = """{"x":1,"box":"c","nonNullBox":"d"}"""
+    val json = """{"x":1,"box":{"value":"c"},"nonNullBox":{"value":"d"}}"""
     val value =
       GenericInlineDefaults(1, GenericInlineValueClass("c"), NonNullGenericInlineValueClass("d"))
     assertThat(adapter.toJson(value)).isEqualTo(json)
     assertThat(adapter.fromJson(json)).isEqualTo(value)
     assertThat(adapter.fromJson("""{"x":2}""")).isEqualTo(GenericInlineDefaults(2))
+  }
+
+  data class GenericInlineProperties(
+    val int: GenericInlineValueClass<Int>,
+    val list: ListInlineValueClass<String>,
+    val inline: GenericInlineValueClass<TopLevelInlineValueClass>,
+    val map: GenericInlineValueClass<Map<String, Int>>,
+    val nested: NestedGenericInlineValueClass<Int>,
+  ) {
+    var body: GenericInlineValueClass<Int> = GenericInlineValueClass(0)
+  }
+
+  @JvmInline value class NestedGenericInlineValueClass<T>(val value: T)
+
+  /**
+   * The JVM stores a non-null generic inline value class unboxed, with no type argument. The
+   * adapter reads the type argument from Kotlin metadata.
+   */
+  @Test
+  fun genericInlineValueClassProperties() {
+    val moshi = Moshi.Builder().add(MetadataKotlinJsonAdapterFactory()).build()
+    val adapter = moshi.adapter<GenericInlineProperties>()
+
+    val json =
+      """{"int":{"value":1},"list":{"items":["a"]},"inline":{"value":{"i":2}},"map":{"value":{"k":3}},"nested":{"value":4},"body":{"value":5}}"""
+    val value =
+      GenericInlineProperties(
+        GenericInlineValueClass(1),
+        ListInlineValueClass(listOf("a")),
+        GenericInlineValueClass(TopLevelInlineValueClass(2)),
+        GenericInlineValueClass(mapOf("k" to 3)),
+        NestedGenericInlineValueClass(4),
+      )
+    value.body = GenericInlineValueClass(5)
+    assertThat(adapter.toJson(value)).isEqualTo(json)
+
+    val read = adapter.fromJson(json)!!
+    assertThat(read).isEqualTo(value)
+    // These fail with a ClassCastException if the adapter read a type argument as a Double.
+    val int: Int = read.int.value
+    assertThat(int).isEqualTo(1)
+    val mapValue: Int = read.map.value.getValue("k")
+    assertThat(mapValue).isEqualTo(3)
+    val nested: Int = read.nested.value
+    assertThat(nested).isEqualTo(4)
+    val body: Int = read.body.value
+    assertThat(body).isEqualTo(5)
+  }
+
+  data class GenericInlineHolder<T>(val box: GenericInlineValueClass<T>)
+
+  @Test
+  fun genericInlineValueClassPropertyWithTypeParameter() {
+    val moshi = Moshi.Builder().add(MetadataKotlinJsonAdapterFactory()).build()
+    val adapter = moshi.adapter<GenericInlineHolder<Int>>()
+
+    val json = """{"box":{"value":1}}"""
+    assertThat(adapter.toJson(GenericInlineHolder(GenericInlineValueClass(1)))).isEqualTo(json)
+    val value: Int = adapter.fromJson(json)!!.box.value
+    assertThat(value).isEqualTo(1)
+  }
+
+  open class GenericInlineBase<T> {
+    var boxes: GenericInlineValueClass<List<T>> = GenericInlineValueClass(emptyList())
+  }
+
+  class GenericInlineSub<X, Y>(val x: X) : GenericInlineBase<Y>()
+
+  /** The type parameter of an inherited property belongs to the superclass. */
+  @Test
+  fun genericInlineValueClassPropertyFromSuperclass() {
+    val moshi = Moshi.Builder().add(MetadataKotlinJsonAdapterFactory()).build()
+    val adapter = moshi.adapter<GenericInlineSub<String, Int>>()
+
+    val json = """{"x":"a","boxes":{"value":[1,2]}}"""
+    val read = adapter.fromJson(json)!!
+    assertThat(read.x).isEqualTo("a")
+    val first: Int = read.boxes.value[0]
+    assertThat(first).isEqualTo(1)
+    assertThat(adapter.toJson(read)).isEqualTo(json)
   }
 
   data class NullableGenericInlineConsumer(
@@ -1950,24 +2021,6 @@ class KotlinJsonAdapterTest {
     }
   }
 
-  class GenericInlineValueClassAdapter : JsonAdapter<GenericInlineValueClass<*>>() {
-    override fun fromJson(reader: JsonReader): GenericInlineValueClass<*> =
-      GenericInlineValueClass(reader.nextString())
-
-    override fun toJson(writer: JsonWriter, value: GenericInlineValueClass<*>?) {
-      writer.value(value!!.value as String)
-    }
-  }
-
-  class NonNullGenericInlineValueClassAdapter : JsonAdapter<NonNullGenericInlineValueClass<*>>() {
-    override fun fromJson(reader: JsonReader): NonNullGenericInlineValueClass<*> =
-      NonNullGenericInlineValueClass(reader.nextString())
-
-    override fun toJson(writer: JsonWriter, value: NonNullGenericInlineValueClass<*>?) {
-      writer.value(value!!.value as String)
-    }
-  }
-
   private fun <T> mapWildcardsParameterizedTest(type: Class<T>, json: String, value: T) {
     // Ensure the map was created with the expected wildcards of a Kotlin map.
     val fieldType = type.getDeclaredField("map").genericType
@@ -2007,6 +2060,8 @@ inline value class InlineModifierValueClass(val i: Int = 0)
 @JvmInline value class GenericInlineValueClass<T>(val value: T)
 
 @JvmInline value class NonNullGenericInlineValueClass<T : Any>(val value: T)
+
+@JvmInline value class ListInlineValueClass<T>(val items: List<T>)
 
 @JvmInline
 value class LabelWrapperValueClass(
