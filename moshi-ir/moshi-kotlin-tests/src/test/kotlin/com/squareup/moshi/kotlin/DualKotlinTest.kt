@@ -659,6 +659,7 @@ class DualKotlinTest {
     val int: GenericInlineValueClass<Int> = GenericInlineValueClass(1),
     val nullable: GenericInlineValueClass<String>? = null,
     val nonNullBound: NonNullGenericInlineValueClass<String> = NonNullGenericInlineValueClass("d"),
+    val list: ListInlineValueClass<String> = ListInlineValueClass(listOf("f")),
   )
 
   @Test
@@ -667,7 +668,7 @@ class DualKotlinTest {
 
     @Language("JSON")
     val json =
-      """{"x":1,"text":{"value":"b"},"int":{"value":2},"nullable":{"value":"c"},"nonNullBound":{"value":"e"}}"""
+      """{"x":1,"text":{"value":"b"},"int":{"value":2},"nullable":{"value":"c"},"nonNullBound":{"value":"e"},"list":{"items":["g"]}}"""
     val value =
       GenericInlineDefaults(
         1,
@@ -675,6 +676,7 @@ class DualKotlinTest {
         GenericInlineValueClass(2),
         GenericInlineValueClass("c"),
         NonNullGenericInlineValueClass("e"),
+        ListInlineValueClass(listOf("g")),
       )
     assertThat(adapter.toJson(value)).isEqualTo(json)
     val read = adapter.fromJson(json)!!
@@ -1319,6 +1321,10 @@ value class NestedInlineValueClass(val inner: ValueClass)
 @JvmInline
 @JsonClass(generateAdapter = true)
 value class NonNullGenericInlineValueClass<T : Any>(val value: T)
+
+@JvmInline
+@JsonClass(generateAdapter = true)
+value class ListInlineValueClass<T>(val items: List<T>)
 
 @JvmInline
 @JsonClass(generateAdapter = true)
