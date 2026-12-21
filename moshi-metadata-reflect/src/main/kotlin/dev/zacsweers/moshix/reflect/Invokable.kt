@@ -20,7 +20,13 @@ internal sealed interface Invokable {
 
   fun setAccessible()
 
-  fun defaultsSignature(): String
+  /**
+   * Returns the JVM signature of the synthetic defaults executable of this executable.
+   *
+   * [boxedParameterTypes] has one entry for each parameter. A non-null entry is the type that the
+   * defaults executable uses for that parameter in place of this executable's type.
+   */
+  fun defaultsSignature(boxedParameterTypes: List<Class<*>?>): String
 
   @JvmInline
   value class InvokableConstructor(val constructor: Constructor<*>) : Invokable {
@@ -37,9 +43,8 @@ internal sealed interface Invokable {
       constructor.isAccessible = true
     }
 
-    override fun defaultsSignature(): String {
-      val rawPrefix = jvmMethodSignature.removeSuffix("V").removeSuffix(")")
-      return buildDefaultsSignature(rawPrefix, parameterTypes.size, "V")
+    override fun defaultsSignature(boxedParameterTypes: List<Class<*>?>): String {
+      return buildDefaultsSignature("<init>", parameterTypes, boxedParameterTypes, "V")
     }
   }
 
@@ -58,39 +63,52 @@ internal sealed interface Invokable {
       method.isAccessible = true
     }
 
-    override fun defaultsSignature(): String {
-      val suffixDescriptor = method.returnType.descriptor
-      val rawPrefix = jvmMethodSignature.removeSuffix(suffixDescriptor).removeSuffix(")")
+    override fun defaultsSignature(boxedParameterTypes: List<Class<*>?>): String {
       // Need to add $default to the end of the method name
-      val (name, rest) = rawPrefix.split("(", limit = 2)
       // ktlint doesn't support multi-dollar prefixes
-      @Suppress("CanConvertToMultiDollarString") val prefix = "$name\$default($rest"
-      return buildDefaultsSignature(prefix, parameterTypes.size, suffixDescriptor)
+      @Suppress("CanConvertToMultiDollarString") val name = "${method.name}\$default"
+      return buildDefaultsSignature(
+        name,
+        parameterTypes,
+        boxedParameterTypes,
+        method.returnType.descriptor,
+      )
     }
   }
 }
 
 /**
- * Builds the signature of the synthetic defaults executable for an executable whose signature
- * (without its closing paren and return type) is [prefix].
+ * Builds the signature of the synthetic defaults executable for the executable [name] with
+ * [parameterTypes] and the return type descriptor [suffix].
  *
  * Kotlin makes an executable synthetic, with a trailing `DefaultConstructorMarker` parameter, when
  * it takes inline value class parameters. The defaults variant of that executable has only one
  * marker, after the masks. So this drops an existing trailing marker before it appends the masks
  * and the marker, and does not count the marker as a parameter for the masks.
+ *
+ * The defaults executable keeps some inline value class parameters boxed. [boxedParameterTypes]
+ * gives those types. See [boxedDefaultsParameterType].
  */
-private fun buildDefaultsSignature(prefix: String, parameterCount: Int, suffix: String): String {
-  val hasMarker = prefix.endsWith(DEFAULT_CONSTRUCTOR_SIGNATURE)
-  val basePrefix = prefix.removeSuffix(DEFAULT_CONSTRUCTOR_SIGNATURE)
+private fun buildDefaultsSignature(
+  name: String,
+  parameterTypes: Array<Class<*>>,
+  boxedParameterTypes: List<Class<*>?>,
+  suffix: String,
+): String {
+  val hasMarker = parameterTypes.lastOrNull() == DEFAULT_CONSTRUCTOR_MARKER
   val realParameterCount =
     if (hasMarker) {
-      parameterCount - 1
+      parameterTypes.size - 1
     } else {
-      parameterCount
+      parameterTypes.size
     }
   val maskParamsToAdd = (realParameterCount + 31) / 32
   return buildString {
-    append(basePrefix)
+    append(name)
+    append('(')
+    for (i in 0 until realParameterCount) {
+      append((boxedParameterTypes.getOrNull(i) ?: parameterTypes[i]).descriptor)
+    }
     repeat(maskParamsToAdd) { append("I") }
     append(DEFAULT_CONSTRUCTOR_SIGNATURE)
     append(')')

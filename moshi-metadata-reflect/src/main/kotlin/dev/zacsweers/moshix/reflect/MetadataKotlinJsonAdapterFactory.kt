@@ -139,9 +139,11 @@ internal class KotlinJsonAdapter<T>(
           error("Could not get JVM field or invoke JVM getter for property '$name'")
         }
 
-      // Box the underlying value of an inline value class
+      // Box the underlying value of an inline value class. A null value of a nullable property is
+      // a null property. A null value of a non-null property is a null underlying value, like
+      // `Label(null)`, so it is boxed too.
       val boxer = property.readBoxer
-      return if (boxer != null && rawValue != null) {
+      return if (boxer != null && (rawValue != null || !property.km.returnType.isNullable)) {
         boxer.invoke(null, rawValue)
       } else {
         rawValue

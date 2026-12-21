@@ -52,6 +52,7 @@ import org.jetbrains.kotlin.ir.builders.irImplicitCast
 import org.jetbrains.kotlin.ir.builders.irInt
 import org.jetbrains.kotlin.ir.builders.irNotEquals
 import org.jetbrains.kotlin.ir.builders.irNull
+import org.jetbrains.kotlin.ir.builders.irReinterpretCast
 import org.jetbrains.kotlin.ir.builders.irReturn
 import org.jetbrains.kotlin.ir.builders.irReturnUnit
 import org.jetbrains.kotlin.ir.builders.irSet
@@ -70,17 +71,15 @@ import org.jetbrains.kotlin.ir.declarations.IrValueParameter
 import org.jetbrains.kotlin.ir.declarations.IrVariable
 import org.jetbrains.kotlin.ir.expressions.addArgument
 import org.jetbrains.kotlin.ir.symbols.IrConstructorSymbol
-import org.jetbrains.kotlin.ir.symbols.IrSimpleFunctionSymbol
-import org.jetbrains.kotlin.ir.symbols.IrTypeParameterSymbol
 import org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI
 import org.jetbrains.kotlin.ir.types.IrSimpleType
 import org.jetbrains.kotlin.ir.types.IrType
 import org.jetbrains.kotlin.ir.types.IrTypeArgument
 import org.jetbrains.kotlin.ir.types.classOrNull
 import org.jetbrains.kotlin.ir.types.classifierOrFail
-import org.jetbrains.kotlin.ir.types.classifierOrNull
 import org.jetbrains.kotlin.ir.types.createType
 import org.jetbrains.kotlin.ir.types.isMarkedNullable
+import org.jetbrains.kotlin.ir.types.isPrimitiveType
 import org.jetbrains.kotlin.ir.types.makeNotNull
 import org.jetbrains.kotlin.ir.types.makeNullable
 import org.jetbrains.kotlin.ir.types.typeOrNull
@@ -92,7 +91,6 @@ import org.jetbrains.kotlin.ir.util.getPropertyGetter
 import org.jetbrains.kotlin.ir.util.getSimpleFunction
 import org.jetbrains.kotlin.ir.util.nonDispatchParameters
 import org.jetbrains.kotlin.ir.util.packageFqName
-import org.jetbrains.kotlin.ir.util.primaryConstructor
 import org.jetbrains.kotlin.ir.util.statements
 import org.jetbrains.kotlin.name.ClassId
 import org.jetbrains.kotlin.name.FqName
@@ -127,36 +125,30 @@ private fun IrType.nonNullInlineClassOrNull(): IrClass? {
   return irClass
 }
 
-/** The JVM [type] of an inline value class's underlying value, and the [getter] that reads it. */
-private class InlineClassUnderlying(val type: IrType, val getter: IrSimpleFunctionSymbol)
-
 /**
- * Returns the underlying value of this non-null inline value class type, or null if this type is
- * not one. Generic inline classes and inline classes that wrap other inline classes return null
- * because they need more than one unboxing step.
+ * Returns the JVM primitive type that the JVM passes this type as, or null if this is not an inline
+ * value class type that the JVM passes as a primitive.
+ *
+ * The JVM passes a non-null inline value class as a primitive if its underlying type is a non-null
+ * primitive. It unboxes nested inline value classes in one step, so `Outer(val inner: Inner)` with
+ * `Inner(val i: Int)` is an `int`. This matches `InlineClassAbi.unboxType` in the Kotlin compiler.
  */
-@OptIn(UnsafeDuringIrConstructionAPI::class)
-private fun IrType.inlineClassUnderlying(): InlineClassUnderlying? {
-  val irClass = nonNullInlineClassOrNull() ?: return null
-  val parameter = irClass.underlyingParameter() ?: return null
-  val underlyingType = parameter.type
-  if (underlyingType.classifierOrNull is IrTypeParameterSymbol) {
-    return null
+private fun IrType.unboxedPrimitiveType(): IrType? {
+  var type = nonNullInlineClassOrNull()?.inlineClassUnderlyingType ?: return null
+  while (true) {
+    type = type.nonNullInlineClassOrNull()?.inlineClassUnderlyingType ?: break
   }
-  if (underlyingType.classOrNull?.owner?.isInlineValueClass == true) {
-    return null
-  }
-  val getter = irClass.getPropertyGetter(parameter.name.asString()) ?: return null
-  return InlineClassUnderlying(underlyingType, getter)
+  return type.takeIf { it.isPrimitiveType() }
 }
 
 /**
- * Returns the primary constructor parameter that declares the underlying property of this inline
- * value class.
+ * The underlying type of this inline value class, or null if this is not one. This reads the
+ * compiler's value class representation, like [isInlineValueClass]. It also works for classes from
+ * other modules whose underlying property is private.
  */
-@OptIn(UnsafeDuringIrConstructionAPI::class)
-private fun IrClass.underlyingParameter(): IrValueParameter? =
-  primaryConstructor?.nonDispatchParameters?.singleOrNull()
+@Suppress("KotlincFE10")
+private val IrClass.inlineClassUnderlyingType: IrType?
+  get() = (valueClassRepresentation as? InlineClassRepresentation<IrSimpleType>)?.underlyingType
 
 internal class MoshiAdapterGenerator(
   private val pluginContext: IrPluginContext,
@@ -614,28 +606,35 @@ internal class MoshiAdapterGenerator(
                     "Value class parameter must be a ParameterProperty"
                   }
                   val property = parameterComponent.property
-                  val localVar = localVars.getValue(property.localName)
+                  if (property.isTransientOrIgnored) {
+                    // A transient or ignored property is never read from the JSON and has no
+                    // local variable or mask. Invoke the constructor without arguments, which
+                    // uses the default value.
+                    irCallTargetConstructor(standardConstructor, generatedTargetType)
+                  } else {
+                    val localVar = localVars.getValue(property.localName)
 
-                  // Check the bitmask to see if the value was present in the JSON
-                  // If the mask is at its golden value (0), the value was present
-                  val mask = bitMasks[0]
-                  val wasPresent = irEquals(irGet(mask), irInt(maskAllSetValues[0]))
+                    // Check the bitmask to see if the value was present in the JSON
+                    // If the mask is at its golden value (0), the value was present
+                    val mask = bitMasks[0]
+                    val wasPresent = irEquals(irGet(mask), irInt(maskAllSetValues[0]))
 
-                  irIfThenElse(
-                    type = generatedTargetType,
-                    condition = wasPresent,
-                    // Value was present - invoke constructor with the value
-                    thenPart =
-                      irCallTargetConstructor(standardConstructor, generatedTargetType).apply {
-                        arguments[0] = irGet(localVar)
-                      },
-                    // Value was absent - invoke constructor without arguments (uses default)
-                    elsePart =
-                      irCallTargetConstructor(standardConstructor, generatedTargetType).apply {
-                        // Don't set any arguments - this invokes the no-arg constructor
-                        // which will use the default value
-                      },
-                  )
+                    irIfThenElse(
+                      type = generatedTargetType,
+                      condition = wasPresent,
+                      // Value was present - invoke constructor with the value
+                      thenPart =
+                        irCallTargetConstructor(standardConstructor, generatedTargetType).apply {
+                          arguments[0] = irGet(localVar)
+                        },
+                      // Value was absent - invoke constructor without arguments (uses default)
+                      elsePart =
+                        irCallTargetConstructor(standardConstructor, generatedTargetType).apply {
+                          // Don't set any arguments - this invokes the no-arg constructor
+                          // which will use the default value
+                        },
+                    )
+                  }
                 } else {
                   // Regular class with defaults - use the defaults constructor approach
                   // We can't get the synthetic constructor from here but we _can_ make a fake
@@ -650,11 +649,22 @@ internal class MoshiAdapterGenerator(
                         // calls it through an accessor with an extra DefaultConstructorMarker,
                         // which the real defaults constructor does not have.
                         origin = IrDeclarationOrigin.FUNCTION_FOR_DEFAULT_PARAMETER
-                        // Non-null inline class parameters take their unboxed value. Type them by
-                        // their underlying type so that constructorCall can pass a placeholder for
-                        // absent values. The backend would otherwise unbox a null value.
+                        // Type inline class parameters as the real defaults constructor does.
+                        // The Kotlin compiler makes a parameter with a default value nullable,
+                        // unless the JVM passes it as a primitive. A nullable type can make the
+                        // JVM keep the value boxed. For example, a `Label` that wraps a `String?`
+                        // is a `String` in the primary constructor and a boxed `Label` here.
+                        //
+                        // constructorCall passes `null` for an absent nullable parameter. A
+                        // primitive has no `null`, so it passes a placeholder for those.
                         for (parameter in parameters) {
-                          parameter.type.inlineClassUnderlying()?.let { parameter.type = it.type }
+                          if (
+                            parameter.defaultValue != null &&
+                              parameter.type.nonNullInlineClassOrNull() != null &&
+                              parameter.type.unboxedPrimitiveType() == null
+                          ) {
+                            parameter.type = parameter.type.makeNullable()
+                          }
                         }
                         repeat(maskCount) {
                           addValueParameter("mask$it", pluginContext.irBuiltIns.intType)
@@ -989,9 +999,15 @@ internal class MoshiAdapterGenerator(
       for (input in components.filterIsInstance<ParameterComponent>()) {
         lastIndex = input.parameter.index
         if (useDefaultsConstructor) {
-          // The defaults constructor types non-null inline class parameters by their underlying
-          // type. See where it is created.
-          val underlying = input.type.inlineClassUnderlying()
+          // An inline class parameter that the JVM passes as a primitive has no `null` to stand
+          // for an absent value. Pass a zero of that primitive instead. The mask tells the
+          // defaults constructor to ignore it. The reinterpret cast gives the zero the
+          // parameter's type without boxing it. The compiler uses its `unsafeCoerce` intrinsic
+          // for this, which is not available to compiler plugins.
+          val placeholder =
+            input.type.unboxedPrimitiveType()?.let { primitive ->
+              irReinterpretCast(defaultPrimitiveValue(primitive, pluginContext), input.type)
+            }
           if (
             input is ParameterOnly ||
               (input is ParameterProperty && input.property.isTransientOrIgnored)
@@ -1001,21 +1017,16 @@ internal class MoshiAdapterGenerator(
             // using "null" isn't safe because the transient type may be a
             // primitive type.
             arguments[input.parameter.index] =
-              defaultPrimitiveValue(underlying?.type ?: input.type, pluginContext)
+              placeholder ?: defaultPrimitiveValue(input.type, pluginContext)
           } else {
             val local = localVars.getValue((input as ParameterProperty).property.localName)
             arguments[input.parameter.index] =
-              if (underlying != null) {
-                // Pass the unboxed value, or a placeholder if the value was absent. The mask
-                // tells the defaults constructor to ignore the placeholder.
+              if (placeholder != null) {
                 irIfThenElse(
-                  type = underlying.type,
+                  type = input.type,
                   condition = irEqualsNull(irGet(local)),
-                  thenPart = defaultPrimitiveValue(underlying.type, pluginContext),
-                  elsePart =
-                    irCall(underlying.getter).apply {
-                      arguments[0] = irImplicitCast(irGet(local), input.type)
-                    },
+                  thenPart = placeholder,
+                  elsePart = irImplicitCast(irGet(local), input.type),
                 )
               } else {
                 irGet(local)

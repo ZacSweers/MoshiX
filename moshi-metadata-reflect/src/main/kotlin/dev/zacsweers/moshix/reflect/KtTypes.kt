@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package dev.zacsweers.moshix.reflect
 
+import com.squareup.moshi.Types
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Type
@@ -188,11 +189,22 @@ internal data class KtProperty(
       )
 
   /**
-   * The Java type for this property. For value classes, this returns the boxed value class type,
-   * not the underlying primitive type.
+   * The Java type for this property. For inline value classes, this returns the value class type,
+   * not the underlying type.
+   *
+   * If the JVM stores the boxed value class, this is the declared type with its type arguments. If
+   * the JVM stores the underlying value, the type arguments of a generic inline value class are not
+   * available, and this is the raw value class.
    */
   val javaType: Type
-    get() = valueClass ?: rawJavaType
+    get() {
+      val valueClass = valueClass ?: return rawJavaType
+      return if (Types.getRawType(rawJavaType) == valueClass) {
+        rawJavaType
+      } else {
+        valueClass
+      }
+    }
 
   private val valueClass: Class<*>? = valueClassBoxer?.declaringClass
 

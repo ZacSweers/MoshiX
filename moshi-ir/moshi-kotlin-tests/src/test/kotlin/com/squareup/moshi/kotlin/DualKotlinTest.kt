@@ -5,13 +5,18 @@ package com.squareup.moshi.kotlin
 import com.google.common.truth.Truth.assertThat
 import com.squareup.moshi.FromJson
 import com.squareup.moshi.Json
+import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.JsonDataException
+import com.squareup.moshi.JsonReader
+import com.squareup.moshi.JsonWriter
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.ToJson
 import com.squareup.moshi.Types
 import com.squareup.moshi.adapter
 import kotlin.annotation.AnnotationRetention.RUNTIME
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import org.intellij.lang.annotations.Language
 import org.junit.Assert.fail
 import org.junit.Assume.assumeFalse
@@ -540,6 +545,231 @@ class DualKotlinTest {
     assertThat(adapter.toJson(value)).isEqualTo(json)
     assertThat(adapter.fromJson(json)).isEqualTo(value)
     assertThat(adapter.fromJson("""{"x":2}""")).isEqualTo(DataClassWithInlineDefaults(2))
+  }
+
+  @JsonClass(generateAdapter = true)
+  data class PrimitiveInlineDefaults(
+    val x: Int,
+    val nested: NestedInlineValueClass = NestedInlineValueClass(ValueClass(1)),
+    val nullableNested: NestedInlineValueClass? = null,
+    val unsigned: UInt = 3u,
+    val duration: Duration = 5.milliseconds,
+  )
+
+  /**
+   * The JVM passes these inline value classes as primitives. That includes ones that wrap another
+   * inline value class, and standard library ones whose underlying property is private.
+   */
+  @Test
+  fun inlineValueClassDefaultsWithPrimitiveUnderlyingTypes() {
+    val moshi =
+      Moshi.Builder()
+        .add(UInt::class.java, UIntAdapter())
+        .add(Duration::class.java, DurationAdapter())
+        .build()
+    val adapter = moshi.adapter<PrimitiveInlineDefaults>()
+
+    @Language("JSON")
+    val json =
+      """{"x":1,"nested":{"inner":{"i":2}},"nullableNested":{"inner":{"i":3}},"unsigned":4,"duration":6}"""
+    val value =
+      PrimitiveInlineDefaults(
+        1,
+        NestedInlineValueClass(ValueClass(2)),
+        NestedInlineValueClass(ValueClass(3)),
+        4u,
+        6.milliseconds,
+      )
+    assertThat(adapter.toJson(value)).isEqualTo(json)
+    assertThat(adapter.fromJson(json)).isEqualTo(value)
+    assertThat(adapter.fromJson("""{"x":2}""")).isEqualTo(PrimitiveInlineDefaults(2))
+  }
+
+  @JsonClass(generateAdapter = true)
+  data class ReferenceInlineDefaults(
+    val x: Int,
+    val text: TextValueClass = TextValueClass("a"),
+    val nullableText: TextValueClass? = TextValueClass("b"),
+  )
+
+  @Test
+  fun inlineValueClassDefaultsWithReferenceUnderlyingTypes() {
+    val adapter = moshi.adapter<ReferenceInlineDefaults>()
+
+    @Language("JSON") val json = """{"x":1,"text":{"text":"c"},"nullableText":{"text":"d"}}"""
+    val value = ReferenceInlineDefaults(1, TextValueClass("c"), TextValueClass("d"))
+    assertThat(adapter.toJson(value)).isEqualTo(json)
+    assertThat(adapter.fromJson(json)).isEqualTo(value)
+    assertThat(adapter.fromJson("""{"x":2}""")).isEqualTo(ReferenceInlineDefaults(2))
+    assertThat(adapter.fromJson("""{"x":2,"nullableText":null}"""))
+      .isEqualTo(ReferenceInlineDefaults(2, nullableText = null))
+  }
+
+  @JsonClass(generateAdapter = true)
+  data class NullableUnderlyingInlineDefaults(
+    val x: Int,
+    val label: NullableTextLabel = NullableTextLabel("a"),
+    val nullableLabel: NullableTextLabel? = NullableTextLabel("b"),
+    val inner: NullableInnerValueClass = NullableInnerValueClass(ValueClass(1)),
+    val int: NullableIntValueClass = NullableIntValueClass(2),
+  )
+
+  /**
+   * An inline value class whose underlying type is nullable is unboxed in the primary constructor
+   * and boxed in the synthetic defaults constructor.
+   */
+  @Test
+  fun inlineValueClassDefaultsWithNullableUnderlyingTypes() {
+    val adapter = moshi.adapter<NullableUnderlyingInlineDefaults>()
+
+    assertThat(adapter.fromJson("""{"x":1}""")).isEqualTo(NullableUnderlyingInlineDefaults(1))
+    assertThat(adapter.fromJson("""{"x":1,"label":{},"inner":{},"int":{}}"""))
+      .isEqualTo(
+        NullableUnderlyingInlineDefaults(
+          1,
+          label = NullableTextLabel(null),
+          inner = NullableInnerValueClass(null),
+          int = NullableIntValueClass(null),
+        )
+      )
+    assertThat(adapter.fromJson("""{"x":1,"nullableLabel":{}}"""))
+      .isEqualTo(NullableUnderlyingInlineDefaults(1, nullableLabel = NullableTextLabel(null)))
+    assertThat(adapter.fromJson("""{"x":1,"nullableLabel":null}"""))
+      .isEqualTo(NullableUnderlyingInlineDefaults(1, nullableLabel = null))
+
+    @Language("JSON")
+    val json =
+      """{"x":1,"label":{"text":"c"},"nullableLabel":{"text":"d"},"inner":{"inner":{"i":3}},"int":{"i":4}}"""
+    val value =
+      NullableUnderlyingInlineDefaults(
+        1,
+        NullableTextLabel("c"),
+        NullableTextLabel("d"),
+        NullableInnerValueClass(ValueClass(3)),
+        NullableIntValueClass(4),
+      )
+    assertThat(adapter.toJson(value)).isEqualTo(json)
+    assertThat(adapter.fromJson(json)).isEqualTo(value)
+  }
+
+  @JsonClass(generateAdapter = true)
+  data class GenericInlineDefaults(
+    val x: Int,
+    val text: GenericInlineValueClass<String> = GenericInlineValueClass("a"),
+    val int: GenericInlineValueClass<Int> = GenericInlineValueClass(1),
+    val nullable: GenericInlineValueClass<String>? = null,
+    val nonNullBound: NonNullGenericInlineValueClass<String> = NonNullGenericInlineValueClass("d"),
+  )
+
+  @Test
+  fun genericInlineValueClassDefaults() {
+    val adapter = moshi.adapter<GenericInlineDefaults>()
+
+    @Language("JSON")
+    val json =
+      """{"x":1,"text":{"value":"b"},"int":{"value":2},"nullable":{"value":"c"},"nonNullBound":{"value":"e"}}"""
+    val value =
+      GenericInlineDefaults(
+        1,
+        GenericInlineValueClass("b"),
+        GenericInlineValueClass(2),
+        GenericInlineValueClass("c"),
+        NonNullGenericInlineValueClass("e"),
+      )
+    assertThat(adapter.toJson(value)).isEqualTo(json)
+    val read = adapter.fromJson(json)!!
+    assertThat(read).isEqualTo(value)
+    // Fails with a ClassCastException if the adapter read the type argument as a Double.
+    val int: Int = read.int.value
+    assertThat(int).isEqualTo(2)
+    assertThat(adapter.fromJson("""{"x":2}""")).isEqualTo(GenericInlineDefaults(2))
+  }
+
+  @JsonClass(generateAdapter = true)
+  data class TransientInlineParameters(
+    val x: Int,
+    @Transient val inline: ValueClass = ValueClass(1),
+    @Transient val nested: NestedInlineValueClass = NestedInlineValueClass(ValueClass(2)),
+    @Transient val text: TextValueClass = TextValueClass("a"),
+    @Transient val label: NullableTextLabel = NullableTextLabel("b"),
+    @Transient val generic: GenericInlineValueClass<String> = GenericInlineValueClass("c"),
+    @Transient val unsigned: UInt = 3u,
+    val present: NestedInlineValueClass = NestedInlineValueClass(ValueClass(4)),
+  )
+
+  @Test
+  fun transientInlineValueClassParameters() {
+    val adapter = moshi.adapter<TransientInlineParameters>()
+
+    assertThat(adapter.fromJson("""{"x":1}""")).isEqualTo(TransientInlineParameters(1))
+    assertThat(adapter.fromJson("""{"x":1,"present":{"inner":{"i":5}}}"""))
+      .isEqualTo(TransientInlineParameters(1, present = NestedInlineValueClass(ValueClass(5))))
+    assertThat(adapter.toJson(TransientInlineParameters(1)))
+      .isEqualTo("""{"x":1,"present":{"inner":{"i":4}}}""")
+  }
+
+  /** A transient parameter makes the adapter call the defaults constructor for every value. */
+  @JsonClass(generateAdapter = true)
+  data class RequiredInlineParameters(
+    val nested: NestedInlineValueClass,
+    val generic: GenericInlineValueClass<String>,
+    val label: NullableTextLabel,
+    val text: TextValueClass,
+    @Transient val skipped: Int = 4,
+  )
+
+  @Test
+  fun requiredInlineValueClassParametersWithTransientParameter() {
+    val adapter = moshi.adapter<RequiredInlineParameters>()
+
+    val value =
+      RequiredInlineParameters(
+        NestedInlineValueClass(ValueClass(5)),
+        GenericInlineValueClass("a"),
+        NullableTextLabel(null),
+        TextValueClass("b"),
+      )
+    @Language("JSON")
+    val json =
+      """{"nested":{"inner":{"i":5}},"generic":{"value":"a"},"label":{},"text":{"text":"b"}}"""
+    assertThat(adapter.toJson(value)).isEqualTo(json)
+    assertThat(adapter.fromJson(json)).isEqualTo(value)
+  }
+
+  @Test
+  fun inlineValueClassWithNullableUnderlyingInlineDefault() {
+    val adapter = moshi.adapter<LabelWrapperValueClass>()
+
+    assertThat(adapter.fromJson("""{}""")).isEqualTo(LabelWrapperValueClass())
+    assertThat(adapter.fromJson("""{"label":{}}"""))
+      .isEqualTo(LabelWrapperValueClass(NullableTextLabel(null)))
+    assertThat(adapter.toJson(LabelWrapperValueClass(NullableTextLabel("b"))))
+      .isEqualTo("""{"label":{"text":"b"}}""")
+  }
+
+  @Test
+  fun inlineValueClassWithIgnoredProperty() {
+    val adapter = moshi.adapter<IgnoredPropertyValueClass>()
+
+    assertThat(adapter.toJson(IgnoredPropertyValueClass(3))).isEqualTo("""{}""")
+    assertThat(adapter.fromJson("""{}""")).isEqualTo(IgnoredPropertyValueClass(7))
+    assertThat(adapter.fromJson("""{"i":3}""")).isEqualTo(IgnoredPropertyValueClass(7))
+  }
+
+  class UIntAdapter : JsonAdapter<UInt>() {
+    override fun fromJson(reader: JsonReader): UInt = reader.nextInt().toUInt()
+
+    override fun toJson(writer: JsonWriter, value: UInt?) {
+      writer.value(value!!.toLong())
+    }
+  }
+
+  class DurationAdapter : JsonAdapter<Duration>() {
+    override fun fromJson(reader: JsonReader): Duration = reader.nextLong().milliseconds
+
+    override fun toJson(writer: JsonWriter, value: Duration?) {
+      writer.value(value!!.inWholeMilliseconds)
+    }
   }
 
   // Regression test for https://github.com/square/moshi/issues/955
@@ -1081,6 +1311,30 @@ value class NullableTextLabel(val text: String? = null)
 data class NullableTextLabelConsumer(val label: NullableTextLabel?)
 
 @JvmInline @JsonClass(generateAdapter = true) value class GenericInlineValueClass<T>(val value: T)
+
+@JvmInline
+@JsonClass(generateAdapter = true)
+value class NestedInlineValueClass(val inner: ValueClass)
+
+@JvmInline
+@JsonClass(generateAdapter = true)
+value class NonNullGenericInlineValueClass<T : Any>(val value: T)
+
+@JvmInline
+@JsonClass(generateAdapter = true)
+value class LabelWrapperValueClass(val label: NullableTextLabel = NullableTextLabel("a"))
+
+@JvmInline @JsonClass(generateAdapter = true) value class TextValueClass(val text: String)
+
+@JvmInline
+@JsonClass(generateAdapter = true)
+value class NullableInnerValueClass(val inner: ValueClass?)
+
+@JvmInline @JsonClass(generateAdapter = true) value class NullableIntValueClass(val i: Int?)
+
+@JvmInline
+@JsonClass(generateAdapter = true)
+value class IgnoredPropertyValueClass(@Json(ignore = true) val i: Int = 7)
 
 // An inline value class declared with the `inline` modifier instead of `@JvmInline`. Kotlin 2.5.0
 // ignores `inline` when full value classes are enabled, so this only compiles to an inline value

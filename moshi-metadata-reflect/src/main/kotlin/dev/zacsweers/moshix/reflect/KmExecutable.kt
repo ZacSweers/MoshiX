@@ -7,7 +7,11 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import kotlin.metadata.KmClass
 import kotlin.metadata.KmClassifier
+import kotlin.metadata.KmValueParameter
+import kotlin.metadata.declaresDefaultValue
+import kotlin.metadata.isDefinitelyNonNull
 import kotlin.metadata.isLocalClassName
+import kotlin.metadata.isNullable
 import kotlin.metadata.isSecondary
 import kotlin.metadata.isValue
 import kotlin.metadata.jvm.KotlinClassMetadata
@@ -39,39 +43,17 @@ internal sealed class KmExecutable<T : Any> {
       classLoader: ClassLoader,
       jvmType: Class<*>?,
     ): Pair<Method?, Method?> {
-      if (classifier !is KmClassifier.Class) {
-        // Not a class type (could be type parameter, etc.)
-        return null to null
-      }
+      val inlineClass = loadInlineValueClass(classifier, classLoader) ?: return null to null
+      return findValueClassMethods(inlineClass.jvmClass, jvmType)
+    }
 
-      // Local classes cannot be value classes, and their KM names do not map to binary names.
-      if (classifier.name.isLocalClassName()) {
-        return null to null
-      }
-
-      // Convert the KM class name to a JVM binary name. KM uses '/' as the package separator and
-      // '.' as the nested class separator, so `pkg/Outer.Inner` becomes `pkg.Outer$Inner`.
-      val className = classifier.name.replace('.', '$').replace('/', '.')
-      val clazz =
-        try {
-          classLoader.loadClass(className)
-        } catch (_: ClassNotFoundException) {
-          return null to null
-        }
-
+    /** Like the overload above, for an inline value class that is already loaded. */
+    private fun findValueClassMethods(
+      clazz: Class<*>,
+      jvmType: Class<*>?,
+    ): Pair<Method?, Method?> {
       // The JVM already stores the boxed value class
       if (jvmType == clazz) {
-        return null to null
-      }
-
-      // Check if it's an inline value class using Kotlin metadata
-      val metadata = clazz.getAnnotation(Metadata::class.java) ?: return null to null
-      val classMetadata = KotlinClassMetadata.readLenient(metadata)
-      if (classMetadata !is KotlinClassMetadata.Class) {
-        return null to null
-      }
-      val kmClass = classMetadata.kmClass
-      if (!kmClass.isInlineValueClass) {
         return null to null
       }
 
@@ -108,12 +90,38 @@ internal sealed class KmExecutable<T : Any> {
       val kmConstructorSignature = kmConstructor.signature?.toString() ?: return null
       val jvmConstructor = constructorsBySignature[kmConstructorSignature] ?: return null
 
+      val classLoader = rawType.classLoader
+      // The inline value class of each parameter's type, or null if its type is not one.
+      val inlineClasses =
+        kmConstructor.valueParameters.map { loadInlineValueClass(it.type.classifier, classLoader) }
+
+      val anyOptional = kmConstructor.valueParameters.any { it.declaresDefaultValue }
+      val actualConstructor =
+        if (anyOptional) {
+          val boxedParameterTypes =
+            kmConstructor.valueParameters.mapIndexed { index, kmParam ->
+              boxedDefaultsParameterType(
+                kmParam,
+                inlineClasses[index],
+                jvmConstructor.parameterTypes[index],
+                classLoader,
+              )
+            }
+          constructorsBySignature[jvmConstructor.defaultsSignature(boxedParameterTypes)]
+            ?: return null
+        } else {
+          jvmConstructor
+        }
+
       val parameters =
         kmConstructor.valueParameters.withIndex().map { (index, kmParam) ->
-          // Check if this parameter's type is a value class that the JVM signature unboxes
-          val parameterType = jvmConstructor.parameterTypes[index]
+          // Check if this parameter's type is a value class that the JVM signature unboxes. This
+          // uses the executable that is called, because the defaults executable keeps some
+          // parameters boxed that the primary one unboxes.
+          val parameterType = actualConstructor.parameterTypes[index]
           val (parameterValueClassBoxer, parameterValueClassUnboxer) =
-            findValueClassMethods(kmParam.type.classifier, rawType.classLoader, parameterType)
+            inlineClasses[index]?.let { findValueClassMethods(it.jvmClass, parameterType) }
+              ?: (null to null)
           KtParameter(
             kmParam,
             index,
@@ -122,13 +130,6 @@ internal sealed class KmExecutable<T : Any> {
             parameterValueClassBoxer,
             parameterValueClassUnboxer,
           )
-        }
-      val anyOptional = parameters.any { it.declaresDefaultValue }
-      val actualConstructor =
-        if (anyOptional) {
-          constructorsBySignature[jvmConstructor.defaultsSignature()] ?: return null
-        } else {
-          jvmConstructor
         }
 
       actualConstructor.setAccessible()
@@ -206,6 +207,117 @@ internal sealed class KmExecutable<T : Any> {
     val boxImpl: Method,
   ) : KmExecutable<Method>() {
     override val needsDefaultMarker = defaultsExecutable.parameterTypes.endsWithMarker()
+  }
+}
+
+/** An inline value class and its Kotlin metadata. */
+private class InlineValueClass(val jvmClass: Class<*>, val km: KmClass)
+
+/**
+ * Loads the class that [classifier] names and its Kotlin metadata. Returns null if it is not an
+ * inline value class.
+ */
+private fun loadInlineValueClass(
+  classifier: KmClassifier,
+  classLoader: ClassLoader,
+): InlineValueClass? {
+  if (classifier !is KmClassifier.Class) {
+    // Not a class type (could be type parameter, etc.)
+    return null
+  }
+
+  // Local classes cannot be value classes, and their KM names do not map to binary names.
+  if (classifier.name.isLocalClassName()) {
+    return null
+  }
+
+  // Convert the KM class name to a JVM binary name. KM uses '/' as the package separator and
+  // '.' as the nested class separator, so `pkg/Outer.Inner` becomes `pkg.Outer$Inner`.
+  val className = classifier.name.replace('.', '$').replace('/', '.')
+  val clazz =
+    try {
+      classLoader.loadClass(className)
+    } catch (_: ClassNotFoundException) {
+      return null
+    }
+
+  // Check if it's an inline value class using Kotlin metadata
+  val metadata = clazz.getAnnotation(Metadata::class.java) ?: return null
+  val classMetadata = KotlinClassMetadata.readLenient(metadata)
+  if (classMetadata !is KotlinClassMetadata.Class) {
+    return null
+  }
+  val kmClass = classMetadata.kmClass
+  if (!kmClass.isInlineValueClass) {
+    return null
+  }
+  return InlineValueClass(clazz, kmClass)
+}
+
+/**
+ * Returns the inline value class that the defaults executable takes for [parameter], or null if it
+ * takes the same type as the primary executable, which is [primaryType]. [inlineClass] is the
+ * inline value class of the parameter's type, if it is one.
+ *
+ * The Kotlin compiler makes a parameter with a default value nullable in the defaults executable,
+ * unless the JVM passes it as a primitive. A nullable inline value class type stays boxed if its
+ * underlying type is nullable. So a `Label` that wraps a `String?` is a `String` in the primary
+ * constructor and a boxed `Label` in the defaults constructor. This matches
+ * `JvmDefaultArgumentFunctionFactory` and `InlineClassAbi.unboxType` in the Kotlin compiler.
+ */
+private fun boxedDefaultsParameterType(
+  parameter: KmValueParameter,
+  inlineClass: InlineValueClass?,
+  primaryType: Class<*>,
+  classLoader: ClassLoader,
+): Class<*>? {
+  if (
+    inlineClass == null ||
+      !parameter.declaresDefaultValue ||
+      parameter.type.isNullable ||
+      primaryType.isPrimitive
+  ) {
+    return null
+  }
+  return inlineClass.jvmClass.takeIf { inlineClass.km.unboxedUnderlyingTypeIsNullable(classLoader) }
+}
+
+/**
+ * Returns true if the type that this inline value class unboxes to is nullable. The JVM unboxes
+ * nested inline value classes in one step, so this looks through non-null ones.
+ */
+private fun KmClass.unboxedUnderlyingTypeIsNullable(classLoader: ClassLoader): Boolean {
+  val underlying = inlineClassUnderlyingType ?: return false
+  if (underlying.isNullable) {
+    return true
+  }
+  return when (val classifier = underlying.classifier) {
+    is KmClassifier.Class -> {
+      val nested = loadInlineValueClass(classifier, classLoader) ?: return false
+      nested.km.unboxedUnderlyingTypeIsNullable(classLoader)
+    }
+    is KmClassifier.TypeParameter -> {
+      !underlying.isDefinitelyNonNull && hasNullableUpperBound(classifier.id)
+    }
+    is KmClassifier.TypeAlias -> false
+  }
+}
+
+/**
+ * Returns true if the type parameter with [id] can hold `null`. A type parameter with no declared
+ * upper bound has the bound `Any?`.
+ */
+private fun KmClass.hasNullableUpperBound(id: Int): Boolean {
+  val typeParameter = typeParameters.firstOrNull { it.id == id } ?: return true
+  if (typeParameter.upperBounds.isEmpty()) {
+    return true
+  }
+  return typeParameter.upperBounds.any { bound ->
+    val classifier = bound.classifier
+    bound.isNullable ||
+      (classifier is KmClassifier.TypeParameter &&
+        !bound.isDefinitelyNonNull &&
+        hasNullableUpperBound(classifier.id))
   }
 }
 
