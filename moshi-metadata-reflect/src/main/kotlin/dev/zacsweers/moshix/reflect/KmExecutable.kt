@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package dev.zacsweers.moshix.reflect
 
+import com.squareup.moshi.internal.Util
 import java.lang.reflect.Constructor
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -146,6 +147,8 @@ internal sealed class KmExecutable<T : Any> {
         val boxImpl =
           constructorsBySignature.entries.first { it.key.startsWith("box-impl") }.value
             as Invokable.InvokableMethod
+        // `box-impl` is public, but the class is not if it is a private top-level class.
+        boxImpl.setAccessible()
         KmExecutableFunction(
           (actualConstructor as Invokable.InvokableMethod).method,
           parameters,
@@ -325,7 +328,7 @@ private fun KmClass.hasNullableUpperBound(id: Int): Boolean {
 /**
  * Returns a function that creates an instance of the inline value class type [type] whose
  * underlying value is `null`, like `Label(null)`. Returns null if [type] is nullable, is not an
- * inline value class, or has an underlying type that cannot hold `null`.
+ * inline value class, is a platform type, or has an underlying type that cannot hold `null`.
  *
  * An inline value class with a `null` underlying value is written as a JSON `null` when it is
  * written as a bare value. Adapters from `Moshi` are null-safe and read that back as a `null`
@@ -340,6 +343,11 @@ internal fun nullUnderlyingInstanceFactory(type: KmType, classLoader: ClassLoade
     return null
   }
   val inlineClass = loadInlineValueClass(type.classifier, classLoader) ?: return null
+  // The factory never creates the adapter of a platform type like `kotlin.Result`, so its JSON
+  // form is not the bare form, and a JSON `null` does not stand for an instance of it.
+  if (Util.isPlatformType(inlineClass.jvmClass)) {
+    return null
+  }
   val underlying = inlineClass.km.inlineClassUnderlyingType ?: return null
   // Creates the underlying value if it is another inline value class, like the `Label(null)` in
   // `Outer(Label(null))`. Null means that the underlying value is `null` itself.
@@ -348,12 +356,20 @@ internal fun nullUnderlyingInstanceFactory(type: KmType, classLoader: ClassLoade
     if (underlying.isNullable) {
       null
     } else if (classifier is KmClassifier.TypeParameter) {
-      // The type argument of this use of the class replaces the type parameter.
-      val index = inlineClass.km.typeParameters.indexOfFirst { it.id == classifier.id }
-      if (type.arguments.getOrNull(index)?.type?.isNullable != true) {
+      if (underlying.isDefinitelyNonNull) {
+        // `T & Any` can't hold `null`, even if the type argument is nullable.
         return null
       }
-      null
+      // The type argument of this use of the class replaces the type parameter. A star projection
+      // has no type.
+      val index = inlineClass.km.typeParameters.indexOfFirst { it.id == classifier.id }
+      val typeArgument = type.arguments.getOrNull(index)?.type ?: return null
+      if (typeArgument.isNullable) {
+        null
+      } else {
+        // The type argument can be an inline value class, like the `Label` in `Box<Label>`.
+        nullUnderlyingInstanceFactory(typeArgument, classLoader) ?: return null
+      }
     } else {
       nullUnderlyingInstanceFactory(underlying, inlineClass.jvmClass.classLoader) ?: return null
     }

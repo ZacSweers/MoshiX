@@ -35,7 +35,7 @@ data class Person(val name: Name)
 
 Other value classes are written as objects, like regular classes.
 
-If the underlying value is `null`, the value class is written as `null`. When read back, a nullable property gets `null`. A non-null property gets an instance that holds `null`.
+If the underlying value is `null`, the value class is written as `null`. When read back, a nullable property gets `null`. A non-null property gets an instance that holds `null`. `JsonWriter` leaves `null` out by default, so a property with a default value reads back as its default. A `null` in a list or map reads as `null`.
 
 MoshiX 0.39.1 and earlier wrote inline value classes as objects, like `{"name":{"value":"Alex"}}`. To keep that form while you migrate, pass `inlineValueClasses = false`. The option is temporary.
 

@@ -8,12 +8,14 @@ import com.squareup.moshi.Json
 import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.JsonDataException
+import com.squareup.moshi.JsonQualifier
 import com.squareup.moshi.JsonReader
 import com.squareup.moshi.JsonWriter
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.ToJson
 import com.squareup.moshi.Types
 import com.squareup.moshi.adapter
+import java.lang.reflect.Type
 import kotlin.annotation.AnnotationRetention.RUNTIME
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -366,6 +368,102 @@ class DualKotlinTest {
     }
   }
 
+  /** The type argument of a generic inline value class can itself hold the `null`. */
+  @Test
+  fun nonNullPropertyWithNullUnderlyingValueInTypeArgument() {
+    val adapter = moshi.adapter<GenericLabelConsumer>()
+
+    val value = GenericLabelConsumer(GenericInlineValueClass(NullableTextLabel(null)))
+    assertThat(adapter.toJson(value)).isEqualTo("""{}""")
+    assertThat(adapter.fromJson("""{}""")).isEqualTo(value)
+    assertThat(adapter.fromJson("""{"box":null}""")).isEqualTo(value)
+  }
+
+  @JsonClass(generateAdapter = true)
+  data class GenericLabelConsumer(val box: GenericInlineValueClass<NullableTextLabel>)
+
+  /** A `T?` underlying type holds `null` for every type argument, also a star projection. */
+  @Test
+  fun nonNullPropertyWithStarProjection() {
+    val adapter = moshi.adapter<StarProjectedInlineConsumer>()
+
+    assertThat(adapter.fromJson("""{"box":"a"}""")!!.box.value).isEqualTo("a")
+    assertThat(adapter.fromJson("""{}""")!!.box.value).isNull()
+    assertThat(adapter.fromJson("""{"box":null}""")!!.box.value).isNull()
+  }
+
+  /**
+   * These properties have no instance with a `null` underlying value that the adapter can create,
+   * so a `null` or absent value is an error. A `T & Any` underlying type can't hold `null`. A class
+   * whose underlying property is ignored is written as an object. A qualified property has a custom
+   * adapter.
+   */
+  @Test
+  fun nonNullPropertiesThatCannotHoldNull() {
+    val definitelyNonNullAdapter = moshi.adapter<DefinitelyNonNullInlineConsumer>()
+    assertThat(definitelyNonNullAdapter.fromJson("""{"box":"a"}"""))
+      .isEqualTo(DefinitelyNonNullInlineConsumer(DefinitelyNonNullInlineValueClass("a")))
+    assertMissingOrNull(definitelyNonNullAdapter, "box")
+
+    val ignoredAdapter = moshi.adapter<IgnoredNullablePropertyConsumer>()
+    assertThat(ignoredAdapter.fromJson("""{"box":{}}"""))
+      .isEqualTo(IgnoredNullablePropertyConsumer(IgnoredNullablePropertyValueClass()))
+    assertMissingOrNull(ignoredAdapter, "box")
+
+    val qualifiedAdapter =
+      Moshi.Builder().add(PrefixedLabelAdapterFactory).build().adapter<QualifiedLabelConsumer>()
+    assertThat(qualifiedAdapter.fromJson("""{"box":"label:a"}""")!!.box)
+      .isEqualTo(NullableTextLabel("a"))
+    assertMissingOrNull(qualifiedAdapter, "box")
+  }
+
+  @Retention(AnnotationRetention.RUNTIME) @JsonQualifier annotation class Prefixed
+
+  /** Reads and writes a `@Prefixed` label as a string with a `label:` prefix. */
+  object PrefixedLabelAdapterFactory : JsonAdapter.Factory {
+    override fun create(type: Type, annotations: Set<Annotation>, moshi: Moshi): JsonAdapter<*>? {
+      if (annotations.none { it is Prefixed }) {
+        return null
+      }
+      return object : JsonAdapter<NullableTextLabel>() {
+          override fun fromJson(reader: JsonReader) =
+            NullableTextLabel(reader.nextString().removePrefix("label:"))
+
+          override fun toJson(writer: JsonWriter, value: NullableTextLabel?) {
+            writer.value("label:" + value!!.text)
+          }
+        }
+        .nullSafe()
+    }
+  }
+
+  private fun assertMissingOrNull(adapter: JsonAdapter<*>, name: String) {
+    try {
+      adapter.fromJson("""{}""")
+      fail()
+    } catch (expected: JsonDataException) {
+      assertThat(expected).hasMessageThat().contains("Required value '$name' missing at \$")
+    }
+    try {
+      adapter.fromJson("""{"$name":null}""")
+      fail()
+    } catch (expected: JsonDataException) {
+      assertThat(expected).hasMessageThat().contains("was null at \$.$name")
+    }
+  }
+
+  @JsonClass(generateAdapter = true)
+  data class StarProjectedInlineConsumer(val box: NullableGenericInlineValueClass<*>)
+
+  @JsonClass(generateAdapter = true)
+  data class DefinitelyNonNullInlineConsumer(val box: DefinitelyNonNullInlineValueClass<String?>)
+
+  @JsonClass(generateAdapter = true)
+  data class IgnoredNullablePropertyConsumer(val box: IgnoredNullablePropertyValueClass)
+
+  @JsonClass(generateAdapter = true)
+  data class QualifiedLabelConsumer(@Prefixed val box: NullableTextLabel)
+
   @Test
   fun genericInlineValueClass() {
     val adapter = moshi.adapter<GenericInlineValueClass<String>>()
@@ -715,9 +813,9 @@ class DualKotlinTest {
     assertThat(adapter.toJson(value)).isEqualTo(json)
     val read = adapter.fromJson(json)!!
     assertThat(read).isEqualTo(value)
-    // Fails with a ClassCastException if the adapter read the type argument as a Double.
-    val int: Int = read.int.value
-    assertThat(int).isEqualTo(2)
+    // Fails if the adapter read the type argument as a Double. The value is compared as `Any`,
+    // because Kotlin converts any `Number` when it reads one as an `Int`.
+    assertThat(read.int.value as Any).isEqualTo(2)
     assertThat(adapter.fromJson("""{"x":2}""")).isEqualTo(GenericInlineDefaults(2))
   }
 
@@ -1374,6 +1472,18 @@ value class NullableInnerValueClass(val inner: ValueClass?)
 @JvmInline
 @JsonClass(generateAdapter = true)
 value class IgnoredPropertyValueClass(@Json(ignore = true) val i: Int = 7)
+
+@JvmInline
+@JsonClass(generateAdapter = true)
+value class IgnoredNullablePropertyValueClass(@Json(ignore = true) val text: String? = "default")
+
+@JvmInline
+@JsonClass(generateAdapter = true)
+value class NullableGenericInlineValueClass<T>(val value: T?)
+
+@JvmInline
+@JsonClass(generateAdapter = true)
+value class DefinitelyNonNullInlineValueClass<T>(val value: T & Any)
 
 // An inline value class declared with the `inline` modifier instead of `@JvmInline`. Kotlin 2.5.0
 // ignores `inline` when full value classes are enabled, so this only compiles to an inline value

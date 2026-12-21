@@ -9,6 +9,7 @@ import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.JsonReader
 import com.squareup.moshi.JsonWriter
 import com.squareup.moshi.Moshi
+import com.squareup.moshi.internal.NullSafeJsonAdapter
 import com.squareup.moshi.internal.Util
 import com.squareup.moshi.internal.Util.generatedAdapter
 import com.squareup.moshi.internal.Util.missingProperty
@@ -351,7 +352,7 @@ public class MetadataKotlinJsonAdapterFactory(private val inlineValueClasses: Bo
       val (propertyValueClassBoxer, propertyValueClassUnboxer) =
         KmExecutable.findValueClassMethods(
           property.returnType.classifier,
-          rawType.classLoader,
+          declaredProperty.declaringClass.classLoader,
           jvmType = null,
         )
 
@@ -384,15 +385,15 @@ public class MetadataKotlinJsonAdapterFactory(private val inlineValueClasses: Bo
 
       val name = jsonAnnotation?.name ?: property.name
       val resolvedPropertyType = resolve(type, rawType, ktProperty.javaType)
-      val adapter =
-        moshi.adapter<Any?>(
-          resolvedPropertyType,
-          Util.jsonAnnotations(allAnnotations.toTypedArray()),
-          property.name,
-        )
+      val jsonQualifiers = Util.jsonAnnotations(allAnnotations.toTypedArray())
+      val adapter = moshi.adapter<Any?>(resolvedPropertyType, jsonQualifiers, property.name)
 
+      // A JSON `null` stands for an instance only if the property's class is written as a bare
+      // value. A qualified property has a custom adapter. This factory's object-form adapter is
+      // used for an inline value class whose underlying property is transient or ignored.
+      val writesObject = (adapter as? NullSafeJsonAdapter<*>)?.delegate() is KotlinJsonAdapter<*>
       val nullUnderlyingInstance =
-        if (inlineValueClasses) {
+        if (inlineValueClasses && jsonQualifiers.isEmpty() && !writesObject) {
           nullUnderlyingInstanceFactory(
             property.returnType,
             declaredProperty.declaringClass.classLoader,

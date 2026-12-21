@@ -10,6 +10,7 @@ import com.squareup.moshi.JsonReader
 import com.squareup.moshi.JsonWriter
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.adapter
+import kotlin.jvm.internal.DefaultConstructorMarker
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import org.junit.Assert.fail
@@ -445,18 +446,20 @@ class InlineValueClassObjectFormTest {
   }
 
   /**
-   * The secondary constructor's defaults signature is what the primary one's would be if its
-   * `label` parameter were unboxed. The adapter must call the primary one's.
+   * The secondary constructor has the JVM signature that the primary one's defaults constructor
+   * would have if its `label` parameter were unboxed. The adapter must call the primary one's.
    */
   data class InlineDefaultsWithSecondaryConstructor(
     val x: Int,
     val label: TopLevelNullableTextLabel = TopLevelNullableTextLabel("a"),
   ) {
+    @Suppress("UNUSED_PARAMETER")
     constructor(
       x: Int,
-      label: String = "secondary",
-      unused: Unit = Unit,
-    ) : this(x, TopLevelNullableTextLabel(label))
+      label: String?,
+      mask: Int,
+      marker: DefaultConstructorMarker?,
+    ) : this(x, TopLevelNullableTextLabel("secondary"))
   }
 
   @Test
@@ -529,15 +532,12 @@ class InlineValueClassObjectFormTest {
 
     val read = adapter.fromJson(json)!!
     assertThat(read).isEqualTo(value)
-    // These fail with a ClassCastException if the adapter read a type argument as a Double.
-    val int: Int = read.int.value
-    assertThat(int).isEqualTo(1)
-    val mapValue: Int = read.map.value.getValue("k")
-    assertThat(mapValue).isEqualTo(3)
-    val nested: Int = read.nested.value
-    assertThat(nested).isEqualTo(4)
-    val body: Int = read.body.value
-    assertThat(body).isEqualTo(5)
+    // These fail if the adapter read a type argument as a Double. The values are compared as
+    // `Any`, because Kotlin converts any `Number` when it reads one as an `Int`.
+    assertThat(read.int.value as Any).isEqualTo(1)
+    assertThat(read.map.value.getValue("k") as Any).isEqualTo(3)
+    assertThat(read.nested.value as Any).isEqualTo(4)
+    assertThat(read.body.value as Any).isEqualTo(5)
   }
 
   data class GenericInlineHolder<T>(val box: GenericInlineValueClass<T>)
@@ -550,8 +550,7 @@ class InlineValueClassObjectFormTest {
 
     val json = """{"box":{"value":1}}"""
     assertThat(adapter.toJson(GenericInlineHolder(GenericInlineValueClass(1)))).isEqualTo(json)
-    val value: Int = adapter.fromJson(json)!!.box.value
-    assertThat(value).isEqualTo(1)
+    assertThat(adapter.fromJson(json)!!.box.value as Any).isEqualTo(1)
   }
 
   open class GenericInlineBase<T> {
@@ -570,8 +569,7 @@ class InlineValueClassObjectFormTest {
     val json = """{"x":"a","boxes":{"value":[1,2]}}"""
     val read = adapter.fromJson(json)!!
     assertThat(read.x).isEqualTo("a")
-    val first: Int = read.boxes.value[0]
-    assertThat(first).isEqualTo(1)
+    assertThat(read.boxes.value[0] as Any).isEqualTo(1)
     assertThat(adapter.toJson(read)).isEqualTo(json)
   }
 
@@ -591,9 +589,9 @@ class InlineValueClassObjectFormTest {
     assertThat(adapter.toJson(NullableGenericInlineConsumer(GenericInlineValueClass(4))))
       .isEqualTo(json)
     val read = adapter.fromJson(json)!!
-    // Fails with a ClassCastException if the adapter read the type argument as a Double.
-    val int: Int = read.box!!.value
-    assertThat(int).isEqualTo(4)
+    // Fails if the adapter read the type argument as a Double. The value is compared as `Any`,
+    // because Kotlin converts any `Number` when it reads one as an `Int`.
+    assertThat(read.box!!.value as Any).isEqualTo(4)
     assertThat(read.absent).isNull()
   }
 

@@ -51,15 +51,15 @@ Snapshots of the development version are available in [Sonatype's snapshots repo
 An inline value class is written as its underlying value. This matches kotlinx.serialization.
 
 ```kotlin
-@JvmInline value class Name(val value: String)
+@JvmInline @JsonClass(generateAdapter = true) value class Name(val value: String)
 
-data class Person(val name: Name)
+@JsonClass(generateAdapter = true) data class Person(val name: Name)
 // {"name":"Alex"}
 ```
 
 Other value classes are written as objects, like regular classes.
 
-If the underlying value is `null`, the value class is written as `null`. When read back, a nullable property gets `null`. A non-null property gets an instance that holds `null`.
+If the underlying value is `null`, the value class is written as `null`. When read back, a nullable property gets `null`. A non-null property gets an instance that holds `null`. `JsonWriter` leaves `null` out by default, so a property with a default value reads back as its default. A `null` in a list or map reads as `null`.
 
 MoshiX 0.39.1 and earlier wrote inline value classes as objects, like `{"name":{"value":"Alex"}}`. To keep that form while you migrate, set `inlineValueClasses` to `false`. The option applies to the adapters that this project generates. It is temporary.
 

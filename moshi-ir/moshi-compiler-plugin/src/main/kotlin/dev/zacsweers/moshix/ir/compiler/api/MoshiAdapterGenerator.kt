@@ -7,6 +7,8 @@ import dev.zacsweers.moshix.ir.compiler.MoshiSymbols
 import dev.zacsweers.moshix.ir.compiler.api.FromJsonComponent.ParameterOnly
 import dev.zacsweers.moshix.ir.compiler.api.FromJsonComponent.ParameterProperty
 import dev.zacsweers.moshix.ir.compiler.api.FromJsonComponent.PropertyOnly
+import dev.zacsweers.moshix.ir.compiler.jsonIgnore
+import dev.zacsweers.moshix.ir.compiler.jsonIgnoreFromAnywhere
 import dev.zacsweers.moshix.ir.compiler.util.NameAllocator
 import dev.zacsweers.moshix.ir.compiler.util.addOverride
 import dev.zacsweers.moshix.ir.compiler.util.addSimpleDelegatingConstructor
@@ -18,6 +20,7 @@ import dev.zacsweers.moshix.ir.compiler.util.generateToStringFun
 import dev.zacsweers.moshix.ir.compiler.util.irAnd
 import dev.zacsweers.moshix.ir.compiler.util.irBinOp
 import dev.zacsweers.moshix.ir.compiler.util.irType
+import dev.zacsweers.moshix.ir.compiler.util.isTransient
 import dev.zacsweers.moshix.ir.compiler.util.joinToIrAnd
 import dev.zacsweers.moshix.ir.compiler.util.rawType
 import dev.zacsweers.moshix.ir.compiler.util.rawTypeOrNull
@@ -76,6 +79,7 @@ import org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI
 import org.jetbrains.kotlin.ir.types.IrSimpleType
 import org.jetbrains.kotlin.ir.types.IrType
 import org.jetbrains.kotlin.ir.types.IrTypeArgument
+import org.jetbrains.kotlin.ir.types.SimpleTypeNullability
 import org.jetbrains.kotlin.ir.types.classOrNull
 import org.jetbrains.kotlin.ir.types.classifierOrFail
 import org.jetbrains.kotlin.ir.types.classifierOrNull
@@ -94,6 +98,7 @@ import org.jetbrains.kotlin.ir.util.getSimpleFunction
 import org.jetbrains.kotlin.ir.util.nonDispatchParameters
 import org.jetbrains.kotlin.ir.util.packageFqName
 import org.jetbrains.kotlin.ir.util.primaryConstructor
+import org.jetbrains.kotlin.ir.util.properties
 import org.jetbrains.kotlin.ir.util.statements
 import org.jetbrains.kotlin.name.ClassId
 import org.jetbrains.kotlin.name.FqName
@@ -152,6 +157,25 @@ private fun IrType.unboxedPrimitiveType(): IrType? {
 @Suppress("KotlincFE10")
 private val IrClass.inlineClassUnderlyingType: IrType?
   get() = (valueClassRepresentation as? InlineClassRepresentation<IrSimpleType>)?.underlyingType
+
+/** Returns true if this is a definitely non-null type, like `T & Any`. */
+private fun IrType.isDefinitelyNotNull(): Boolean =
+  (this as? IrSimpleType)?.nullability == SimpleTypeNullability.DEFINITELY_NOT_NULL
+
+/**
+ * Returns true if the underlying property of this inline value class is transient or ignored.
+ * [constructor] is its primary constructor. Such a class is written as an object, because it has no
+ * value to write.
+ */
+@OptIn(UnsafeDuringIrConstructionAPI::class)
+private fun IrClass.hasIgnoredUnderlyingProperty(constructor: IrConstructor): Boolean {
+  val parameter = constructor.nonDispatchParameters.singleOrNull() ?: return false
+  if (parameter.jsonIgnore()) {
+    return true
+  }
+  val property = properties.firstOrNull { it.name == parameter.name } ?: return false
+  return property.isTransient || property.jsonIgnoreFromAnywhere()
+}
 
 /**
  * Returns true if an adapter that this plugin generates can call this constructor of [irClass]. An
@@ -675,7 +699,7 @@ internal class MoshiAdapterGenerator(
               val property = input.property
               val nullInstance =
                 if (!property.isTransientOrIgnored && property.isRequired) {
-                  nullUnderlyingInstance(property.target.type)
+                  nullUnderlyingInstanceOrNull(property)
                 } else {
                   null
                 }
@@ -751,7 +775,7 @@ internal class MoshiAdapterGenerator(
                     val localVar = localVars.getValue(property.localName)
 
                     // Check the bitmask to see if the value was present in the JSON
-                    // If the mask is at its golden value (0), the value was present
+                    // If the mask is at its all-set value, the value was present
                     val mask = bitMasks[0]
                     val wasPresent = irEquals(irGet(mask), irInt(maskAllSetValues[0]))
 
@@ -1011,7 +1035,7 @@ internal class MoshiAdapterGenerator(
                       if (property.delegateKey.nullable) {
                         null
                       } else {
-                        nullUnderlyingInstance(property.target.type)
+                        nullUnderlyingInstanceOrNull(property)
                       }
                     if (nullInstance != null) {
                       // A JSON null is the bare form of an inline value class instance whose
@@ -1127,6 +1151,19 @@ internal class MoshiAdapterGenerator(
     )
 
   /**
+   * Returns [nullUnderlyingInstance] for the type of [property], or null if the property has JSON
+   * qualifiers. A qualified property has a custom adapter, so its JSON form is not the bare form.
+   */
+  private fun IrBuilderWithScope.nullUnderlyingInstanceOrNull(
+    property: PropertyGenerator
+  ): IrExpression? {
+    if (property.delegateKey.hasJsonQualifiers) {
+      return null
+    }
+    return nullUnderlyingInstance(property.target.type)
+  }
+
+  /**
    * Returns an expression that creates an instance of the inline value class [type] whose
    * underlying value is `null`, or null if [type] has no such instance or this generator cannot
    * create it.
@@ -1140,7 +1177,11 @@ internal class MoshiAdapterGenerator(
    * if the JSON has no value for it.
    *
    * This returns null for a class with a private primary constructor and for an `internal` one in
-   * another module, because the generated adapter cannot call it.
+   * another module, because the generated adapter cannot call it. It also returns null for a class
+   * that is written as an object because its underlying property is transient or ignored.
+   *
+   * Callers must not use this for a property with JSON qualifiers. See
+   * [nullUnderlyingInstanceOrNull].
    */
   @OptIn(UnsafeDuringIrConstructionAPI::class)
   private fun IrBuilderWithScope.nullUnderlyingInstance(type: IrType): IrExpression? {
@@ -1152,6 +1193,10 @@ internal class MoshiAdapterGenerator(
     if (!constructor.isCallableFromGeneratedAdapter(irClass)) {
       return null
     }
+    if (irClass.hasIgnoredUnderlyingProperty(constructor)) {
+      // The class is written as an object, so a JSON `null` does not stand for an instance of it.
+      return null
+    }
     val classTypeArguments = (type as? IrSimpleType)?.arguments.orEmpty()
     val declaredUnderlyingType = irClass.inlineClassUnderlyingType ?: return null
     // A type parameter is replaced with the type argument of this use of the class.
@@ -1161,20 +1206,35 @@ internal class MoshiAdapterGenerator(
       if (declaredUnderlyingType.isMarkedNullable()) {
         irNull()
       } else if (typeParameterIndex != -1) {
-        val typeArgument = classTypeArguments.getOrNull(typeParameterIndex)?.typeOrNull
-        if (typeArgument?.isMarkedNullable() != true) {
+        if (declaredUnderlyingType.isDefinitelyNotNull()) {
+          // `T & Any` can't hold `null`, even if the type argument is nullable.
           return null
         }
-        irNull()
-      } else if (irClass.typeParameters.isEmpty()) {
+        // A star projection has no type, so it is not known if it can hold `null`.
+        val typeArgument =
+          classTypeArguments.getOrNull(typeParameterIndex)?.typeOrNull ?: return null
+        if (typeArgument.isMarkedNullable()) {
+          irNull()
+        } else {
+          // The type argument can be an inline value class, like the `Label` in `Box<Label>`.
+          nullUnderlyingInstance(typeArgument) ?: return null
+        }
+      } else if ((declaredUnderlyingType as? IrSimpleType)?.arguments.isNullOrEmpty()) {
         // An inline value class that wraps another one, like `Outer(val label: Label)`.
         nullUnderlyingInstance(declaredUnderlyingType) ?: return null
       } else {
+        // The underlying type has type arguments, like the `Box<T>` in `Outer<T>(val box: Box<T>)`.
+        // Those are not resolved here.
         return null
       }
     return irCall(constructor.symbol, type).apply {
       classTypeArguments.forEachIndexed { i, argument ->
-        argument.typeOrNull?.let { typeArguments[i] = it }
+        // The JVM inline class lowering fails on a constructor call with a missing type argument,
+        // so a star projection gets the upper bound of its type parameter.
+        typeArguments[i] =
+          argument.typeOrNull
+            ?: irClass.typeParameters[i].superTypes.firstOrNull()
+            ?: pluginContext.irBuiltIns.anyNType
       }
       arguments[0] = underlyingValue
     }
@@ -1189,7 +1249,7 @@ internal class MoshiAdapterGenerator(
     constructor: IrConstructorSymbol,
     targetType: IrType,
   ) =
-    irCall(constructor).apply {
+    irCall(constructor, targetType).apply {
       (targetType as? IrSimpleType)?.arguments?.forEachIndexed { i, argument ->
         argument.typeOrNull?.let { typeArguments[i] = it }
       }

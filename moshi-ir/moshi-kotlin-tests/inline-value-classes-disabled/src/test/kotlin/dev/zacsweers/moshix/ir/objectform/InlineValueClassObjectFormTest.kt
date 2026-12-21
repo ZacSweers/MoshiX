@@ -292,9 +292,9 @@ class InlineValueClassObjectFormTest {
     assertThat(adapter.toJson(value)).isEqualTo(json)
     val read = adapter.fromJson(json)!!
     assertThat(read).isEqualTo(value)
-    // Fails with a ClassCastException if the adapter read the type argument as a Double.
-    val int: Int = read.int.value
-    assertThat(int).isEqualTo(2)
+    // Fails if the adapter read the type argument as a Double. The value is compared as `Any`,
+    // because Kotlin converts any `Number` when it reads one as an `Int`.
+    assertThat(read.int.value as Any).isEqualTo(2)
     assertThat(adapter.fromJson("""{"x":2}""")).isEqualTo(GenericInlineDefaults(2))
   }
 

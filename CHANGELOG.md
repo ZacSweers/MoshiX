@@ -14,7 +14,8 @@ Changelog
 - [moshi-ir] **Fix**: Support `@JvmInline` value classes whose property is transient or ignored. Generating an adapter for one failed compilation.
 - [moshi-metadata-reflect] **Fix**: Support nullable `@JvmInline` value class constructor parameters with default values that the JVM keeps boxed, like `val inline: ValueClass? = null` where `ValueClass` wraps an `Int`.
 - [moshi-metadata-reflect] **Fix**: Support non-null `@JvmInline` value class constructor parameters with default values whose underlying type is nullable, like `val label: Label = Label("a")` where `Label` wraps a `String?`. Creating the adapter threw `IllegalArgumentException`.
-- [moshi-metadata-reflect] **Fix**: Read back a non-null `@JvmInline` value class property whose underlying value is `null`. For a `val label: Label` that holds `Label(null)`, where `Label` wraps a `String?`, the adapter left `label` out of the JSON, and reading that JSON failed.
+- [moshi-metadata-reflect] **Fix**: Pass a non-null `@JvmInline` value class property whose underlying value is `null` to its adapter. For a `val label: Label` that holds `Label(null)`, where `Label` wraps a `String?`, the adapter got `null`, so `label` was left out of the JSON and reading that JSON failed.
+- [moshi-metadata-reflect] **Fix**: Support private top-level `@JvmInline` value classes. Reading one threw `IllegalAccessException`.
 - [moshi-metadata-reflect] **Fix**: Support generic `@JvmInline` value class properties, like `val box: Box<String>`. Creating the adapter threw `IllegalArgumentException`. The property's adapter is now looked up by its full type, like `Box<String>`, so an adapter registered for the raw `Box` class no longer applies to it.
 - [moshi-metadata-reflect] **Fix**: Read nullable `@JvmInline` value class properties whose underlying type is nullable, like `var label: Label?` where `Label` wraps a `String?`. 0.39.1 threw `IllegalArgumentException` for non-null values.
 

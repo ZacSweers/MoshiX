@@ -56,6 +56,10 @@ internal data class DelegateKey(
   val nullable: Boolean
     get() = delegateType.isNullable()
 
+  /** True if the property has `@JsonQualifier` annotations, so its adapter is a custom one. */
+  val hasJsonQualifiers: Boolean
+    get() = jsonQualifiers.isNotEmpty()
+
   internal fun remapTypes(remapper: TypeRemapper): DelegateKey {
     return copy(delegateType = remapper.remapType(delegateType))
   }
