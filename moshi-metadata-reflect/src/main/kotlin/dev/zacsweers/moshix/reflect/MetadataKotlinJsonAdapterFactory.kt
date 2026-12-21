@@ -189,7 +189,7 @@ private class DeclaredProperty(
     if (valueClass.typeParameters.isEmpty()) {
       return null
     }
-    return km.returnType.toJavaType(valueClass.classLoader) { id ->
+    return km.returnType.toJavaType(declaringClass.classLoader) { id ->
       typeVariableOf(declaringClass, kmClass, id)
     }
   }
