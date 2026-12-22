@@ -4,6 +4,8 @@ Changelog
 **Unreleased**
 --------------
 
+- Build against Kotlin `2.5.20-Beta1`.
+
 - [moshi-ir, moshi-metadata-reflect] **Change**: Write an inline value class as its underlying value, like kotlinx.serialization. `Name("Alex")` is now `"Alex"`. In 0.39.1 it was `{"value":"Alex"}`, and that JSON no longer reads. Value classes that are not inline are still objects.
 - [moshi-ir, moshi-metadata-reflect] **New**: Add an `inlineValueClasses` option to keep the object form while you migrate. Set `moshi { inlineValueClasses.set(false) }` for moshi-ir, or use `MetadataKotlinJsonAdapterFactory(inlineValueClasses = false)`. The option is temporary.
 - [moshi-ir, moshi-metadata-reflect] **Change**: An inline value class can't be a moshi-sealed subtype, because its JSON has no place for a type label. moshi-ir reports an error and `MetadataKotlinJsonAdapterFactory` throws an exception. Subtypes still work if `inlineValueClasses` is `false`.
