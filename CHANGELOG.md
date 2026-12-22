@@ -18,6 +18,7 @@ Changelog
 - [moshi-metadata-reflect] **Fix**: Support private top-level `@JvmInline` value classes. Reading one threw `IllegalAccessException`.
 - [moshi-metadata-reflect] **Fix**: Support generic `@JvmInline` value class properties, like `val box: Box<String>`. Creating the adapter threw `IllegalArgumentException`. The property's adapter is now looked up by its full type, like `Box<String>`, so an adapter registered for the raw `Box` class no longer applies to it.
 - [moshi-metadata-reflect] **Fix**: Read nullable `@JvmInline` value class properties whose underlying type is nullable, like `var label: Label?` where `Label` wraps a `String?`. 0.39.1 threw `IllegalArgumentException` for non-null values.
+- [moshi-sealed-reflect, moshi-sealed-metadata-reflect] **Fix**: Support sealed types that have both an `object` subtype and a subtype that refers back to the sealed type. Creating the adapter threw `StackOverflowError`.
 
 0.39.1
 ------

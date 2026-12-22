@@ -13,7 +13,6 @@ import dev.zacsweers.moshix.sealed.annotations.TypeLabel
 import dev.zacsweers.moshix.sealed.reflect.MetadataMoshiSealedJsonAdapterFactory
 import dev.zacsweers.moshix.sealed.reflect.MoshiSealedJsonAdapterFactory
 import dev.zacsweers.moshix.sealed.sample.SealedInterfaceMessage
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
@@ -21,7 +20,7 @@ import org.junit.runners.Parameterized.Parameters
 
 @RunWith(Parameterized::class)
 @ExperimentalStdlibApi
-class SealedInterfaceMessageTest(private val type: Type) {
+class SealedInterfaceMessageTest(type: Type) {
 
   enum class Type(val moshi: Moshi = Moshi.Builder().build()) {
     REFLECT(
@@ -85,9 +84,7 @@ class SealedInterfaceMessageTest(private val type: Type) {
   }
 
   @Test
-  fun recursiveCodegenSealedInterfaceWithObjectSubtype() {
-    assumeTrue(type == Type.CODEGEN)
-
+  fun recursiveSealedInterfaceWithObjectSubtype() {
     val adapter = moshi.adapter<RecursiveType>()
     val pointer = RecursiveType.PointerType(RecursiveType.StringType("hello, world"))
 

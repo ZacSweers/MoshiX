@@ -28,6 +28,12 @@ public final class dev/zacsweers/moshix/sealed/runtime/internal/ObjectJsonAdapte
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class dev/zacsweers/moshix/sealed/runtime/internal/ObjectSubtypeAdapters {
+	public fun <init> ()V
+	public final fun create (Ljava/lang/reflect/Type;Lcom/squareup/moshi/Moshi;Ljava/util/Map;Lkotlin/jvm/functions/Function1;)Lcom/squareup/moshi/JsonAdapter;
+	public final fun find (Ljava/lang/reflect/Type;Lcom/squareup/moshi/Moshi;)Lcom/squareup/moshi/JsonAdapter;
+}
+
 public final class dev/zacsweers/moshix/sealed/runtime/internal/Util {
 	public static final field INSTANCE Ldev/zacsweers/moshix/sealed/runtime/internal/Util;
 	public static final fun fallbackAdapter (Lcom/squareup/moshi/Moshi;Ljava/lang/Class;)Lcom/squareup/moshi/JsonAdapter;

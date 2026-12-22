@@ -12,7 +12,7 @@ import dev.zacsweers.moshix.sealed.annotations.DefaultObject
 import dev.zacsweers.moshix.sealed.annotations.FallbackJsonAdapter
 import dev.zacsweers.moshix.sealed.annotations.NestedSealed
 import dev.zacsweers.moshix.sealed.annotations.TypeLabel
-import dev.zacsweers.moshix.sealed.runtime.internal.ObjectJsonAdapter
+import dev.zacsweers.moshix.sealed.runtime.internal.ObjectSubtypeAdapters
 import dev.zacsweers.moshix.sealed.runtime.internal.Util.fallbackAdapter
 import java.lang.reflect.Type
 import kotlin.reflect.KClass
@@ -22,9 +22,15 @@ import kotlin.reflect.full.hasAnnotation
 private val UNSET = Any()
 
 public class MoshiSealedJsonAdapterFactory : JsonAdapter.Factory {
+  private val objectSubtypeAdapters = ObjectSubtypeAdapters()
+
   override fun create(type: Type, annotations: Set<Annotation>, moshi: Moshi): JsonAdapter<*>? {
     if (annotations.isNotEmpty()) {
       return null
+    }
+    // A subtype can refer back to a sealed type whose adapter is still being created
+    objectSubtypeAdapters.find(type, moshi)?.let {
+      return it
     }
     val rawType = type.rawType
     val rawTypeKotlin = rawType.kotlin
@@ -102,20 +108,6 @@ public class MoshiSealedJsonAdapterFactory : JsonAdapter.Factory {
         }
       }
 
-      val delegateMoshi =
-        if (objectSubtypes.isEmpty()) {
-          moshi
-        } else {
-          moshi
-            .newBuilder()
-            .apply {
-              for ((subtype, instance) in objectSubtypes) {
-                add(subtype, ObjectJsonAdapter(instance))
-              }
-            }
-            .build()
-        }
-
       @Suppress("UNCHECKED_CAST")
       val seed = PolymorphicJsonAdapterFactory.of(rawType as Class<Any>?, labelKey)
       val polymorphicFactory =
@@ -131,7 +123,10 @@ public class MoshiSealedJsonAdapterFactory : JsonAdapter.Factory {
             }
           }
 
-      return polymorphicFactory.create(rawType, annotations, delegateMoshi)
+      return objectSubtypeAdapters.create(type, moshi, objectSubtypes) { delegateMoshi ->
+        @Suppress("UNCHECKED_CAST")
+        polymorphicFactory.create(rawType, annotations, delegateMoshi) as JsonAdapter<Any>?
+      }
     }
 
     return null
