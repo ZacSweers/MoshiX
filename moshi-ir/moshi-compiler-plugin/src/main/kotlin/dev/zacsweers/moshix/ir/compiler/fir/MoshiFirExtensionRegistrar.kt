@@ -7,6 +7,7 @@ package dev.zacsweers.moshix.ir.compiler.fir
 import dev.zacsweers.metro.compiler.compat.CompatContext
 import dev.zacsweers.moshix.ir.compiler.MoshiDiagnostics
 import org.jetbrains.kotlin.descriptors.ClassKind
+import org.jetbrains.kotlin.descriptors.InlineClassRepresentation
 import org.jetbrains.kotlin.descriptors.Visibilities
 import org.jetbrains.kotlin.descriptors.Visibility
 import org.jetbrains.kotlin.diagnostics.DiagnosticReporter
@@ -37,6 +38,7 @@ import org.jetbrains.kotlin.fir.declarations.utils.isInner
 import org.jetbrains.kotlin.fir.declarations.utils.isJava
 import org.jetbrains.kotlin.fir.declarations.utils.isSealed
 import org.jetbrains.kotlin.fir.declarations.utils.visibility
+import org.jetbrains.kotlin.fir.declarations.valueClassRepresentation
 import org.jetbrains.kotlin.fir.expressions.FirAnnotation
 import org.jetbrains.kotlin.fir.extensions.FirExtensionRegistrar
 import org.jetbrains.kotlin.fir.resolve.fullyExpandedType
@@ -56,10 +58,13 @@ import org.jetbrains.kotlin.name.StandardClassIds
 
 internal class MoshiFirExtensionRegistrar(
   private val enableSealed: Boolean,
+  private val inlineValueClasses: Boolean,
   private val compatContext: CompatContext,
 ) : FirExtensionRegistrar() {
   override fun ExtensionRegistrarContext.configurePlugin() {
-    +{ session: FirSession -> FirMoshiCheckers(session, enableSealed, compatContext) }
+    +{ session: FirSession ->
+      FirMoshiCheckers(session, enableSealed, inlineValueClasses, compatContext)
+    }
     registerDiagnosticContainers(MoshiDiagnostics)
   }
 }
@@ -67,17 +72,20 @@ internal class MoshiFirExtensionRegistrar(
 private class FirMoshiCheckers(
   session: FirSession,
   private val enableSealed: Boolean,
+  private val inlineValueClasses: Boolean,
   private val compatContext: CompatContext,
 ) : FirAdditionalCheckersExtension(session) {
   override val declarationCheckers: DeclarationCheckers =
     object : DeclarationCheckers() {
       override val classCheckers: Set<FirClassChecker>
-        get() = setOf(FirMoshiDeclarationChecker(enableSealed, compatContext))
+        get() = setOf(FirMoshiDeclarationChecker(enableSealed, inlineValueClasses, compatContext))
     }
 }
 
 private class FirMoshiDeclarationChecker(
   private val enableSealed: Boolean,
+  /** If true, the adapter of an inline value class writes a bare value with no JSON object. */
+  private val inlineValueClasses: Boolean,
   private val compatContext: CompatContext,
 ) : FirClassChecker(MppCheckerKind.Common), CompatContext by compatContext {
 
@@ -213,6 +221,20 @@ private class FirMoshiDeclarationChecker(
         declaration.report("No property for required constructor parameter $name")
         return
       }
+    }
+
+    // An inline value class is written as its underlying value, with no JSON object to hold a
+    // moshi-sealed type label. This check is here, with the adapter that writes the bare value,
+    // because the sealed adapter can also come from another tool that cannot see this option. A
+    // class whose underlying property is ignored keeps the object form.
+    val writesBareValue =
+      inlineValueClasses &&
+        declaration.isInlineValueClass &&
+        properties.values.any { it.parameter != null && !it.jsonIgnore }
+    if (writesBareValue && declaration.hasAnnotation(TYPE_LABEL, context.session)) {
+      declaration.report(
+        "Sealed subtype ${declaration.nameForMessage} is an inline value class. Inline value classes are written without a type label, so they can't be sealed subtypes. Use a regular class or a value class that is not inline, or set the inlineValueClasses option to false."
+      )
     }
   }
 
@@ -452,6 +474,15 @@ private class FirMoshiDeclarationChecker(
     reporter.reportOn(source, MoshiDiagnostics.MOSHI_ERROR, message)
   }
 }
+
+/**
+ * Returns true if this is an inline value class, declared with `inline` (Kotlin 2.5.20+) or
+ * `@JvmInline`. `valueClassRepresentation` is a FIR API, but its types are in the K1 descriptors
+ * package, so lint reports it.
+ */
+@Suppress("KotlincFE10")
+private val FirRegularClass.isInlineValueClass: Boolean
+  get() = valueClassRepresentation is InlineClassRepresentation<*>
 
 private class SealedState {
   var hasDefaultObject: Boolean = false

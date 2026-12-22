@@ -11,7 +11,6 @@ import org.jetbrains.kotlin.ir.declarations.IrAnnotationContainer
 import org.jetbrains.kotlin.ir.declarations.IrProperty
 import org.jetbrains.kotlin.ir.expressions.IrConst
 import org.jetbrains.kotlin.ir.expressions.IrConstructorCall
-import org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI
 import org.jetbrains.kotlin.ir.types.classOrNull
 import org.jetbrains.kotlin.ir.util.getAnnotation
 import org.jetbrains.kotlin.ir.util.hasAnnotation
@@ -21,7 +20,6 @@ import org.jetbrains.kotlin.name.FqName
 internal val JSON_ANNOTATION = FqName("com.squareup.moshi.Json")
 internal val JSON_QUALIFIER_ANNOTATION = FqName("com.squareup.moshi.JsonQualifier")
 
-@OptIn(UnsafeDuringIrConstructionAPI::class)
 internal fun IrAnnotationContainer?.jsonQualifiers(): Set<IrConstructorCall> {
   if (this == null) return emptySet()
   return annotations.filterTo(LinkedHashSet()) {
@@ -47,7 +45,6 @@ internal fun IrAnnotationContainer.jsonName(): String? {
   }
 }
 
-@OptIn(UnsafeDuringIrConstructionAPI::class)
 internal fun <T> IrConstructorCall.constArgumentOfTypeAt(position: Int): T? {
   @Suppress("UNCHECKED_CAST")
   return (nonDispatchArguments[position] as? IrConst?)?.value as? T?
@@ -66,7 +63,6 @@ internal fun IrAnnotationContainer.jsonIgnore(): Boolean {
 private val TargetProperty.isSettable
   get() = property.isVar || parameter != null
 
-@OptIn(UnsafeDuringIrConstructionAPI::class)
 context(compatContext: CompatContext)
 internal fun TargetProperty.generator(): PropertyGenerator? {
   if (jsonIgnore) {

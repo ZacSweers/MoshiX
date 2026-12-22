@@ -20,6 +20,17 @@ abstract class MoshiPluginExtension @Inject constructor(objects: ObjectFactory) 
   /** Enables moshi-sealed code gen. Disabled by default. */
   val enableSealed: Property<Boolean> = objects.property(Boolean::class.java).convention(false)
   /**
+   * Writes an inline value class as its underlying value, like kotlinx.serialization. Enabled by
+   * default.
+   *
+   * Set this property to false to write inline value classes as JSON objects, like MoshiX 0.39.1
+   * and earlier. This is a temporary aid for migration and will be removed in a later release.
+   *
+   * This applies to the adapters that this project generates. Adapters generated in other projects
+   * keep the form they were compiled with.
+   */
+  val inlineValueClasses: Property<Boolean> = objects.property(Boolean::class.java).convention(true)
+  /**
    * Set this property to false to disable auto-application of the Moshi dependency. Enabled by
    * default.
    */

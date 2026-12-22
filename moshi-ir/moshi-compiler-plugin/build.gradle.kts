@@ -28,7 +28,11 @@ idea { module.generatedSourceDirs.add(projectDir.resolve("test-gen/java")) }
 tasks.withType<KotlinCompile>().configureEach {
   compilerOptions {
     jvmTarget.set(JvmTarget.JVM_21)
-    freeCompilerArgs.addAll("-opt-in=org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi")
+    optIn.addAll(
+      "org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi",
+      // Almost every IR helper here reads a symbol's owner, which needs this opt-in.
+      "org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI",
+    )
   }
 }
 

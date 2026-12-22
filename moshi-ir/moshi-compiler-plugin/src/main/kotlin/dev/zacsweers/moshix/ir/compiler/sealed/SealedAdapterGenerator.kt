@@ -49,7 +49,6 @@ import org.jetbrains.kotlin.ir.expressions.IrExpression
 import org.jetbrains.kotlin.ir.expressions.IrVararg
 import org.jetbrains.kotlin.ir.symbols.IrClassSymbol
 import org.jetbrains.kotlin.ir.symbols.IrFunctionSymbol
-import org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI
 import org.jetbrains.kotlin.ir.types.IrType
 import org.jetbrains.kotlin.ir.types.classifierOrFail
 import org.jetbrains.kotlin.ir.types.createType
@@ -81,7 +80,6 @@ private constructor(
   private val labelKey: String,
   private val compatContext: CompatContext,
 ) : AdapterGenerator, CompatContext by compatContext {
-  @OptIn(UnsafeDuringIrConstructionAPI::class)
   override fun prepare(): PreparedAdapter {
     var fallbackStrategy: FallbackStrategy? = null
 
@@ -134,7 +132,6 @@ private constructor(
     }
   }
 
-  @OptIn(UnsafeDuringIrConstructionAPI::class)
   private fun walkTypeLabels(
     subtype: IrClass,
     objectSubtypes: MutableList<IrClass>,
@@ -161,7 +158,6 @@ private constructor(
     }
   }
 
-  @OptIn(UnsafeDuringIrConstructionAPI::class)
   private fun addLabelKeyForType(
     subtype: IrClass,
     objectSubtypes: MutableList<IrClass>,
@@ -188,7 +184,6 @@ private constructor(
     return Subtype.ClassType(subtype, labels)
   }
 
-  @OptIn(UnsafeDuringIrConstructionAPI::class)
   private fun IrFactory.createType(
     targetType: IrClass,
     labelKey: String,
@@ -274,7 +269,6 @@ private constructor(
     return PreparedAdapter(adapterCls)
   }
 
-  @OptIn(UnsafeDuringIrConstructionAPI::class)
   private fun IrBuilderWithScope.createRuntimeAdapter(
     targetType: IrType,
     labelKey: String,
@@ -387,7 +381,6 @@ private constructor(
     )
   }
 
-  @OptIn(UnsafeDuringIrConstructionAPI::class)
   private fun IrBuilderWithScope.runtimeAdapter(
     runtimeAdapterField: IrField,
     adapterThis: IrValueParameter,
@@ -395,7 +388,6 @@ private constructor(
     return irGetField(irGet(adapterThis), runtimeAdapterField)
   }
 
-  @OptIn(UnsafeDuringIrConstructionAPI::class)
   private fun IrClass.generateToJsonFun(runtimeAdapterField: IrField): IrFunction {
     return addOverride(
         FqName("com.squareup.moshi.JsonAdapter"),
@@ -432,7 +424,6 @@ private constructor(
       }
   }
 
-  @OptIn(UnsafeDuringIrConstructionAPI::class)
   private fun IrClass.generateFromJsonFun(
     runtimeAdapterField: IrField,
     generatedTargetType: IrType,

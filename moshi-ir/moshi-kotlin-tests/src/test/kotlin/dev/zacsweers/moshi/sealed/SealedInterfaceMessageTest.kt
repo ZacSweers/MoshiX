@@ -59,6 +59,22 @@ class SealedInterfaceMessageTest {
       .isEqualTo(RecursiveType.PointerType(RecursiveType.VoidType))
   }
 
+  @Test
+  fun valueClassSubtype() {
+    val adapter = moshi.adapter<ShapeHolder>()
+    val holder =
+      ShapeHolder(
+        shape = Shape.Circle(6),
+        shapes = listOf(Shape.Square(1), Shape.Circle(2)),
+        circle = Shape.Circle(3),
+      )
+
+    val json =
+      """{"shape":{"type":"circle","radius":6},"shapes":[{"type":"square","side":1},{"type":"circle","radius":2}],"circle":{"radius":3}}"""
+    assertThat(adapter.toJson(holder)).isEqualTo(json)
+    assertThat(adapter.fromJson(json)).isEqualTo(holder)
+  }
+
   private fun <T> assertPolymorphicBehavior(
     adapter: JsonAdapter<T>,
     success: T,
@@ -112,6 +128,20 @@ class SealedInterfaceMessageTest {
     @JsonClass(generateAdapter = true)
     data class PointerType(val targetType: RecursiveType) : RecursiveType
   }
+
+  // A sealed hierarchy with a full value class subtype. An inline value class subtype is a compile
+  // error here. The inline-value-classes-disabled project tests one with the option turned off.
+  @JsonClass(generateAdapter = true, generator = "sealed:type")
+  sealed interface Shape {
+    @TypeLabel("circle")
+    @JsonClass(generateAdapter = true)
+    value class Circle(val radius: Int) : Shape
+
+    @TypeLabel("square") @JsonClass(generateAdapter = true) data class Square(val side: Int) : Shape
+  }
+
+  @JsonClass(generateAdapter = true)
+  data class ShapeHolder(val shape: Shape, val shapes: List<Shape>, val circle: Shape.Circle)
 
   @DefaultNull
   @JsonClass(generateAdapter = true, generator = "sealed:type")

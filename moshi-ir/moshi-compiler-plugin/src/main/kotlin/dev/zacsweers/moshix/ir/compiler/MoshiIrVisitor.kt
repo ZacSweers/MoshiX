@@ -31,6 +31,7 @@ internal class MoshiIrVisitor(
   private val pluginContext: IrPluginContext,
   private val generatedAnnotation: IrClassSymbol?,
   private val enableSealed: Boolean,
+  private val inlineValueClasses: Boolean,
   private val deferredAddedClasses: MutableList<GeneratedAdapter>,
   private val compatContext: CompatContext,
 ) : IrElementTransformerVoidWithContext(), CompatContext by compatContext {
@@ -61,7 +62,14 @@ internal class MoshiIrVisitor(
         }
       }
 
-    return MoshiAdapterGenerator(pluginContext, moshiSymbols, type, sortedProperties, compatContext)
+    return MoshiAdapterGenerator(
+      pluginContext,
+      moshiSymbols,
+      type,
+      sortedProperties,
+      inlineValueClasses,
+      compatContext,
+    )
   }
 
   override fun visitClassNew(declaration: IrClass): IrStatement {

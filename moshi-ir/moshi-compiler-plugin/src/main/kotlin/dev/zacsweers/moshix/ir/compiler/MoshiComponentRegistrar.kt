@@ -6,7 +6,6 @@ import com.google.auto.service.AutoService
 import dev.zacsweers.metro.compiler.compat.CompatContext
 import dev.zacsweers.moshix.ir.compiler.fir.MoshiFirExtensionRegistrar
 import org.jetbrains.kotlin.compiler.plugin.CompilerPluginRegistrar
-import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.jetbrains.kotlin.config.CompilerConfiguration
 import org.jetbrains.kotlin.name.ClassId
 
@@ -17,10 +16,11 @@ public class MoshiComponentRegistrar : CompilerPluginRegistrar() {
 
   override val supportsK2: Boolean = true
 
-  @OptIn(ExperimentalCompilerApi::class)
   override fun ExtensionStorage.registerExtensions(configuration: CompilerConfiguration) {
     if (configuration[KEY_ENABLED] == false) return
     val enableSealed = configuration[KEY_ENABLE_SEALED] == true
+    // On unless the option turns it off.
+    val inlineValueClasses = configuration[KEY_INLINE_VALUE_CLASSES] != false
 
     val fqGeneratedAnnotation = configuration[KEY_GENERATED_ANNOTATION]?.let(ClassId::fromString)
     val compatContext =
@@ -35,9 +35,16 @@ public class MoshiComponentRegistrar : CompilerPluginRegistrar() {
       }
 
     with(compatContext) {
-      registerFirExtensionCompat(MoshiFirExtensionRegistrar(enableSealed, compatContext))
+      registerFirExtensionCompat(
+        MoshiFirExtensionRegistrar(enableSealed, inlineValueClasses, compatContext)
+      )
       registerIrExtensionCompat(
-        MoshiIrGenerationExtension(fqGeneratedAnnotation, enableSealed, compatContext)
+        MoshiIrGenerationExtension(
+          fqGeneratedAnnotation,
+          enableSealed,
+          inlineValueClasses,
+          compatContext,
+        )
       )
     }
   }

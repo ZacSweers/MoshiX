@@ -23,6 +23,7 @@ apiValidation {
       /* :moshi-ir: */
       "moshi-kotlin-tests",
       "extra-moshi-test-module",
+      "inline-value-classes-disabled",
       /* :moshi-sealed: */
       "sample",
     )

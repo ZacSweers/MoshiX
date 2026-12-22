@@ -4,6 +4,21 @@ Changelog
 **Unreleased**
 --------------
 
+- [moshi-ir, moshi-metadata-reflect] **Change**: Write an inline value class as its underlying value, like kotlinx.serialization. `Name("Alex")` is now `"Alex"`. In 0.39.1 it was `{"value":"Alex"}`, and that JSON no longer reads. Value classes that are not inline are still objects.
+- [moshi-ir, moshi-metadata-reflect] **New**: Add an `inlineValueClasses` option to keep the object form while you migrate. Set `moshi { inlineValueClasses.set(false) }` for moshi-ir, or use `MetadataKotlinJsonAdapterFactory(inlineValueClasses = false)`. The option is temporary.
+- [moshi-ir, moshi-metadata-reflect] **Change**: An inline value class can't be a moshi-sealed subtype, because its JSON has no place for a type label. moshi-ir reports an error and `MetadataKotlinJsonAdapterFactory` throws an exception. Subtypes still work if `inlineValueClasses` is `false`.
+- [moshi-ir, moshi-metadata-reflect] **Change**: A non-null inline value class property whose underlying type is nullable, like `val label: Label` where `Label` wraps a `String?`, reads a JSON `null` as `Label(null)`. A required property that the JSON leaves out reads the same way.
+- [moshi-ir] **Fix**: Support `@JvmInline` value class constructor parameters with default values. Reading JSON that omits a non-null one, like `val inline: ValueClass = ValueClass(1)`, threw `NullPointerException`. Reading JSON that omits a nullable one, like `val inline: ValueClass? = null`, threw `NoSuchMethodError`.
+- [moshi-ir] **Fix**: Support inline value classes declared with Kotlin 2.5.20's `inline` modifier instead of `@JvmInline`. moshi-ir looked for the `@JvmInline` annotation, which these classes do not have during compilation. Reading JSON that omits a property with a default value threw `NoSuchMethodError` or `NullPointerException`.
+- [moshi-ir] **Fix**: Support generic `@JvmInline` value classes, like `value class Box<T>(val value: T)`. Generating an adapter for one crashed the compiler.
+- [moshi-ir] **Fix**: Support `@JvmInline` value classes whose property is transient or ignored. Generating an adapter for one failed compilation.
+- [moshi-metadata-reflect] **Fix**: Support nullable `@JvmInline` value class constructor parameters with default values that the JVM keeps boxed, like `val inline: ValueClass? = null` where `ValueClass` wraps an `Int`.
+- [moshi-metadata-reflect] **Fix**: Support non-null `@JvmInline` value class constructor parameters with default values whose underlying type is nullable, like `val label: Label = Label("a")` where `Label` wraps a `String?`. Creating the adapter threw `IllegalArgumentException`.
+- [moshi-metadata-reflect] **Fix**: Pass a non-null `@JvmInline` value class property whose underlying value is `null` to its adapter. For a `val label: Label` that holds `Label(null)`, where `Label` wraps a `String?`, the adapter got `null`, so `label` was left out of the JSON and reading that JSON failed.
+- [moshi-metadata-reflect] **Fix**: Support private top-level `@JvmInline` value classes. Reading one threw `IllegalAccessException`.
+- [moshi-metadata-reflect] **Fix**: Support generic `@JvmInline` value class properties, like `val box: Box<String>`. Creating the adapter threw `IllegalArgumentException`. The property's adapter is now looked up by its full type, like `Box<String>`, so an adapter registered for the raw `Box` class no longer applies to it.
+- [moshi-metadata-reflect] **Fix**: Read nullable `@JvmInline` value class properties whose underlying type is nullable, like `var label: Label?` where `Label` wraps a `String?`. 0.39.1 threw `IllegalArgumentException` for non-null values.
+
 0.39.1
 ------
 
