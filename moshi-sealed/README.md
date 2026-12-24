@@ -76,7 +76,24 @@ assertThat(functionSpec).isEqualTo(FunctionSpec(
 
 #### Value class subtypes
 
-moshi-ir and moshi-metadata-reflect write an inline value class as its underlying value, so it has no place for a type label. With them, a subtype can't be an inline value class. moshi-ir reports an error, and `MetadataKotlinJsonAdapterFactory` throws an exception. Use a regular class or a value class that is not inline, or set their `inlineValueClasses` option to `false`.
+moshi-ir and moshi-metadata-reflect write an inline value class as its underlying value. The type label goes in the JSON object of that value.
+
+```kotlin
+@JsonClass(generateAdapter = true, generator = "sealed:type")
+sealed interface Shape {
+  @TypeLabel("circle")
+  @JvmInline
+  @JsonClass(generateAdapter = true)
+  value class Circle(val data: CircleData) : Shape
+}
+
+@JsonClass(generateAdapter = true)
+data class CircleData(val radius: Int)
+
+moshi.adapter<Shape>().toJson(Shape.Circle(CircleData(2))) // {"type":"circle","radius":2}
+```
+
+The underlying value must be written as a JSON object. It can't be a primitive, string, enum, collection, array, map, or nullable type, or a sealed type with the same label key. moshi-ir reports an error for these, and `MetadataKotlinJsonAdapterFactory` throws an exception. Use a class that is not inline, or set the `inlineValueClasses` option to `false`.
 
 ### Nested sealed types
 

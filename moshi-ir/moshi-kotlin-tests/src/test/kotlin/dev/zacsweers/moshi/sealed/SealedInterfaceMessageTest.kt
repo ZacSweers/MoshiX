@@ -75,6 +75,27 @@ class SealedInterfaceMessageTest {
     assertThat(adapter.fromJson(json)).isEqualTo(holder)
   }
 
+  /** The type label of an inline subtype goes in the JSON object of its underlying value. */
+  @Test
+  fun inlineValueClassSubtype() {
+    val adapter = moshi.adapter<List<InlineShape>>()
+    val shapes =
+      listOf(
+        InlineShape.Circle(CircleData(1)),
+        InlineShape.Boxed(CircleBox(CircleData(2))),
+        InlineShape.Colored(Color.Gray(3)),
+        InlineShape.Square(4),
+      )
+    val json =
+      """[{"type":"circle","radius":1},{"type":"boxed","radius":2},{"type":"color","color":"gray","level":3},{"type":"square","side":4}]"""
+
+    assertThat(adapter.toJson(shapes)).isEqualTo(json)
+    assertThat(adapter.fromJson(json)).isEqualTo(shapes)
+    // On its own, the subtype has no label.
+    assertThat(moshi.adapter<InlineShape.Circle>().toJson(InlineShape.Circle(CircleData(1))))
+      .isEqualTo("""{"radius":1}""")
+  }
+
   private fun <T> assertPolymorphicBehavior(
     adapter: JsonAdapter<T>,
     success: T,
@@ -129,8 +150,10 @@ class SealedInterfaceMessageTest {
     data class PointerType(val targetType: RecursiveType) : RecursiveType
   }
 
-  // A sealed hierarchy with a full value class subtype. An inline value class subtype is a compile
-  // error here. The inline-value-classes-disabled project tests one with the option turned off.
+  // A sealed hierarchy with a full value class subtype. An inline value class that wraps an Int is
+  // a compile error here. The inline-value-classes-disabled project tests one with the option
+  // turned
+  // off.
   @JsonClass(generateAdapter = true, generator = "sealed:type")
   sealed interface Shape {
     @TypeLabel("circle")
@@ -138,6 +161,38 @@ class SealedInterfaceMessageTest {
     value class Circle(val radius: Int) : Shape
 
     @TypeLabel("square") @JsonClass(generateAdapter = true) data class Square(val side: Int) : Shape
+  }
+
+  @JsonClass(generateAdapter = true) data class CircleData(val radius: Int)
+
+  @JvmInline @JsonClass(generateAdapter = true) value class CircleBox(val data: CircleData)
+
+  @JsonClass(generateAdapter = true, generator = "sealed:type")
+  sealed interface InlineShape {
+    @TypeLabel("circle")
+    @JvmInline
+    @JsonClass(generateAdapter = true)
+    value class Circle(val data: CircleData) : InlineShape
+
+    @TypeLabel("boxed")
+    @JvmInline
+    @JsonClass(generateAdapter = true)
+    value class Boxed(val box: CircleBox) : InlineShape
+
+    @TypeLabel("color")
+    @JvmInline
+    @JsonClass(generateAdapter = true)
+    value class Colored(val color: Color) : InlineShape
+
+    @TypeLabel("square")
+    @JsonClass(generateAdapter = true)
+    data class Square(val side: Int) : InlineShape
+  }
+
+  /** Has a different label key, so its label can share an object with [InlineShape]'s label. */
+  @JsonClass(generateAdapter = true, generator = "sealed:color")
+  sealed interface Color {
+    @TypeLabel("gray") @JsonClass(generateAdapter = true) data class Gray(val level: Int) : Color
   }
 
   @JsonClass(generateAdapter = true)

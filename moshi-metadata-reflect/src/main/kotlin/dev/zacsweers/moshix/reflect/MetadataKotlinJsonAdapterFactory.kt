@@ -39,6 +39,23 @@ import kotlin.metadata.visibility
 /** Classes annotated with this are eligible for this adapter. */
 private val KOTLIN_METADATA = Metadata::class.java
 
+/** Reference types that Moshi writes as a JSON string, number, boolean, or array. */
+private val NON_OBJECT_TYPES: Set<Class<*>> =
+  setOf(
+    String::class.java,
+    Boolean::class.javaObjectType,
+    Byte::class.javaObjectType,
+    Char::class.javaObjectType,
+    Double::class.javaObjectType,
+    Float::class.javaObjectType,
+    Int::class.javaObjectType,
+    Long::class.javaObjectType,
+    Short::class.javaObjectType,
+    Collection::class.java,
+    List::class.java,
+    Set::class.java,
+  )
+
 /**
  * Placeholder value used when a field is absent from the JSON. Note that this code distinguishes
  * between absent values and present-but-null values.
@@ -55,7 +72,7 @@ internal val ABSENT_VALUE = Any()
  */
 internal class InlineValueClassJsonAdapter<T>(
   private val constructor: KtConstructor,
-  private val binding: KotlinJsonAdapter.Binding<T, Any?>,
+  internal val binding: KotlinJsonAdapter.Binding<T, Any?>,
 ) : JsonAdapter<T>() {
 
   override fun fromJson(reader: JsonReader): T {
@@ -437,10 +454,13 @@ public class MetadataKotlinJsonAdapterFactory(private val inlineValueClasses: Bo
         null
       }
     if (inlineBinding != null) {
-      // A bare value has no JSON object to hold a moshi-sealed type label.
-      val sealedSupertype = rawType.sealedJsonSupertype()
-      require(sealedSupertype == null) {
-        "Sealed subtype ${rawType.name} of ${sealedSupertype?.name} is an inline value class. Inline value classes are written without a type label, so they can't be sealed subtypes. Use a regular class or a value class that is not inline, or pass inlineValueClasses = false to MetadataKotlinJsonAdapterFactory."
+      // moshi-sealed writes the type label into the JSON object of the underlying value.
+      val labelKeys = rawType.sealedLabelKeys()
+      if (labelKeys.isNotEmpty()) {
+        val problem = inlineBinding.typeLabelProblem(labelKeys)
+        require(problem == null) {
+          "Sealed subtype ${rawType.name} is an inline value class, so its type label is written into the JSON object of its underlying value. The underlying value $problem. Use a class that is not inline, or pass inlineValueClasses = false to MetadataKotlinJsonAdapterFactory."
+        }
       }
       return InlineValueClassJsonAdapter<Any>(ktConstructor, inlineBinding).nullSafe()
     }
@@ -449,20 +469,52 @@ public class MetadataKotlinJsonAdapterFactory(private val inlineValueClasses: Bo
   }
 
   /**
-   * Returns the supertype of this class that moshi-sealed reads and writes with a type label, or
-   * null if there is none. That is a supertype with `@JsonClass(generator = "sealed:...")`.
+   * Returns why the JSON of this underlying property can't hold a moshi-sealed type label with one
+   * of [labelKeys], or null if no problem is known. The result completes "The underlying value
+   * ...".
+   *
+   * If a custom adapter doesn't write a JSON object, writing fails later.
    */
-  private fun Class<*>.sealedJsonSupertype(): Class<*>? {
-    for (supertype in listOfNotNull(superclass) + interfaces) {
-      val generator = supertype.getAnnotation(JsonClass::class.java)?.generator
-      if (generator?.startsWith("sealed:") == true) {
-        return supertype
-      }
-      supertype.sealedJsonSupertype()?.let {
-        return it
-      }
+  private fun KotlinJsonAdapter.Binding<*, *>.typeLabelProblem(labelKeys: Set<String>): String? {
+    // A qualified property has a custom adapter.
+    if (Util.jsonAnnotations(property.annotations.toTypedArray()).isNotEmpty()) {
+      return null
+    }
+    if (property.km.returnType.isNullable) {
+      return "can be null"
+    }
+    // Another inline value class is written as its own underlying value.
+    val delegate = (adapter as? NullSafeJsonAdapter<*>)?.delegate()
+    if (delegate is InlineValueClassJsonAdapter<*>) {
+      return delegate.binding.typeLabelProblem(labelKeys)
+    }
+    val rawType = property.javaType.rawType
+    if (rawType == Map::class.java) {
+      return "is a map, which would read the label back as an entry"
+    }
+    if (rawType.isPrimitive || rawType.isArray || rawType.isEnum || rawType in NON_OBJECT_TYPES) {
+      return "is not written as a JSON object"
+    }
+    val labelKey = rawType.sealedLabelKey()
+    if (labelKey != null && labelKey in labelKeys) {
+      return "is a sealed type that already has a type label with the key '$labelKey'"
     }
     return null
+  }
+
+  /** Returns the key in `@JsonClass(generator = "sealed:<key>")`, or null if there is none. */
+  private fun Class<*>.sealedLabelKey(): String? {
+    return getAnnotation(JsonClass::class.java)
+      ?.generator
+      ?.takeIf { it.startsWith("sealed:") }
+      ?.removePrefix("sealed:")
+  }
+
+  /** Returns the label key of each moshi-sealed supertype of this class. */
+  private fun Class<*>.sealedLabelKeys(): Set<String> {
+    return listOfNotNull(superclass, *interfaces).flatMapTo(mutableSetOf()) {
+      it.sealedLabelKeys() + setOfNotNull(it.sealedLabelKey())
+    }
   }
 
   private infix fun KmType?.valueEquals(other: KmType?): Boolean {

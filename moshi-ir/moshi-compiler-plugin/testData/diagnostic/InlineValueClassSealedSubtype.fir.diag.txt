@@ -1,1 +1,15 @@
-/InlineValueClassSealedSubtype.kt:(330,442): error: Sealed subtype test.BaseType.TypeB is an inline value class. Inline value classes are written without a type label, so they can't be sealed subtypes. Use a regular class or a value class that is not inline, or set the inlineValueClasses option to false.
+/InlineValueClassSealedSubtype.kt:(370,482): error: Sealed subtype test.BaseType.TypeB is an inline value class, so its type label is written into the JSON object of its underlying value. The underlying value is not written as a JSON object. Use a class that is not inline, or set the inlineValueClasses option to false.
+
+/InlineValueClassSealedSubtype.kt:(1433,1556): error: Sealed subtype test.BaseType.OfString is an inline value class, so its type label is written into the JSON object of its underlying value. The underlying value is not written as a JSON object. Use a class that is not inline, or set the inlineValueClasses option to false.
+
+/InlineValueClassSealedSubtype.kt:(1560,1683): error: Sealed subtype test.BaseType.OfList is an inline value class, so its type label is written into the JSON object of its underlying value. The underlying value is not written as a JSON object. Use a class that is not inline, or set the inlineValueClasses option to false.
+
+/InlineValueClassSealedSubtype.kt:(1687,1804): error: Sealed subtype test.BaseType.OfEnum is an inline value class, so its type label is written into the JSON object of its underlying value. The underlying value is not written as a JSON object. Use a class that is not inline, or set the inlineValueClasses option to false.
+
+/InlineValueClassSealedSubtype.kt:(1808,1931): error: Sealed subtype test.BaseType.OfIntBox is an inline value class, so its type label is written into the JSON object of its underlying value. The underlying value is not written as a JSON object. Use a class that is not inline, or set the inlineValueClasses option to false.
+
+/InlineValueClassSealedSubtype.kt:(1935,2062): error: Sealed subtype test.BaseType.OfMap is an inline value class, so its type label is written into the JSON object of its underlying value. The underlying value is a map, which would read the label back as an entry. Use a class that is not inline, or set the inlineValueClasses option to false.
+
+/InlineValueClassSealedSubtype.kt:(2066,2192): error: Sealed subtype test.BaseType.OfNullable is an inline value class, so its type label is written into the JSON object of its underlying value. The underlying value can be null. Use a class that is not inline, or set the inlineValueClasses option to false.
+
+/InlineValueClassSealedSubtype.kt:(2196,2321): error: Sealed subtype test.BaseType.OfSealed is an inline value class, so its type label is written into the JSON object of its underlying value. The underlying value is a sealed type that already has a type label with the key 'type'. Use a class that is not inline, or set the inlineValueClasses option to false.
