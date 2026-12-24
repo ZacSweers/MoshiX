@@ -50,6 +50,7 @@ import org.jetbrains.kotlin.fir.symbols.impl.FirValueParameterSymbol
 import org.jetbrains.kotlin.fir.types.ConeClassLikeType
 import org.jetbrains.kotlin.fir.types.classId
 import org.jetbrains.kotlin.fir.types.coneTypeOrNull
+import org.jetbrains.kotlin.fir.types.isMarkedNullable
 import org.jetbrains.kotlin.fir.types.toLookupTag
 import org.jetbrains.kotlin.name.ClassId
 import org.jetbrains.kotlin.name.FqName
@@ -223,17 +224,23 @@ private class FirMoshiDeclarationChecker(
       }
     }
 
-    // An inline value class is written as its underlying value, with no JSON object to hold a
-    // moshi-sealed type label. This check is here, with the adapter that writes the bare value,
-    // because the sealed adapter can also come from another tool that cannot see this option. A
-    // class whose underlying property is ignored keeps the object form.
-    val writesBareValue =
+    // An inline value class is written as its underlying value, so moshi-sealed writes the type
+    // label into the JSON object of that value. This check is here, with the adapter that writes
+    // the bare value, because the sealed adapter can also come from another tool that cannot see
+    // this option.
+    if (
       inlineValueClasses &&
         declaration.isInlineValueClass &&
-        properties.values.any { it.parameter != null && !it.jsonIgnore }
-    if (writesBareValue && declaration.hasAnnotation(TYPE_LABEL, context.session)) {
+        declaration.hasAnnotation(TYPE_LABEL, context.session)
+    ) {
+      val underlyingProperty = properties.values.firstOrNull { it.isUnderlyingProperty } ?: return
+      val problem =
+        underlyingProperty.typeLabelProblem(
+          context.session,
+          declaration.sealedLabelKeys(context.session),
+        ) ?: return
       declaration.report(
-        "Sealed subtype ${declaration.nameForMessage} is an inline value class. Inline value classes are written without a type label, so they can't be sealed subtypes. Use a regular class or a value class that is not inline, or set the inlineValueClasses option to false."
+        "Sealed subtype ${declaration.nameForMessage} is an inline value class, so its type label is written into the JSON object of its underlying value. The underlying value $problem. Use a class that is not inline, or set the inlineValueClasses option to false."
       )
     }
   }
@@ -504,6 +511,90 @@ private data class FirTargetProperty(
 
   val visibility: Visibility
     get() = symbol.resolvedStatus.visibility
+
+  /**
+   * In an inline value class, returns true if this is the property that the class is written as. A
+   * class whose underlying property is ignored has no such property and keeps the object form.
+   */
+  val isUnderlyingProperty: Boolean
+    get() = parameter != null && !jsonIgnore
+}
+
+/**
+ * Returns why the JSON of this underlying property can't hold a moshi-sealed type label with one of
+ * [labelKeys], or null if no problem is known. The result completes "The underlying value ...".
+ *
+ * Custom adapters are not visible here. If one doesn't write a JSON object, writing fails at
+ * runtime.
+ */
+context(compatContext: CompatContext)
+private fun FirTargetProperty.typeLabelProblem(
+  session: FirSession,
+  labelKeys: Set<String>,
+): String? {
+  // A qualified property has a custom adapter.
+  if (
+    parameter?.jsonQualifiers(session).orEmpty().isNotEmpty() ||
+      symbol.jsonQualifiers(session).isNotEmpty()
+  ) {
+    return null
+  }
+  val type = symbol.resolvedReturnType.fullyExpandedType(session)
+  if (type.isMarkedNullable) {
+    return "can be null"
+  }
+  val classId = type.classId ?: return null
+  if (classId in MAP_TYPES) {
+    return "is a map, which would read the label back as an entry"
+  }
+  if (classId in NON_OBJECT_TYPES) {
+    return "is not written as a JSON object"
+  }
+  val typeClass = type.toRegularClassSymbol(session)?.fir ?: return null
+  if (typeClass.isEnumClass) {
+    return "is not written as a JSON object"
+  }
+  val jsonClass = typeClass.getAnnotationByClassId(JSON_CLASS, session) ?: return null
+  val labelKey = jsonClass.labelKey(session, checkGenerateAdapter = false)
+  if (labelKey != null) {
+    return if (labelKey in labelKeys) {
+      "is a sealed type that already has a type label with the key '$labelKey'"
+    } else {
+      null
+    }
+  }
+  // Another inline value class is written as its own underlying value.
+  if (typeClass.isInlineValueClass) {
+    val constructorParameters =
+      typeClass.primaryConstructorIfAny(session)?.valueParameterSymbols.orEmpty().associateBy {
+        it.name.asString()
+      }
+    return typeClass
+      .declaredProperties(session, constructorParameters, skipPrivateLibraryProperties = false)
+      .firstOrNull { it.isUnderlyingProperty }
+      ?.typeLabelProblem(session, labelKeys)
+  }
+  return null
+}
+
+/** Returns the label key of each moshi-sealed supertype of this class. */
+context(compatContext: CompatContext)
+private fun FirRegularClass.sealedLabelKeys(session: FirSession): Set<String> {
+  val labelKeys = mutableSetOf<String>()
+  fun visit(type: FirRegularClass) {
+    for (superTypeRef in type.superTypeRefs) {
+      val supertype =
+        superTypeRef.coneTypeOrNull?.fullyExpandedType(session)?.toRegularClassSymbol(session)?.fir
+          ?: continue
+      supertype
+        .getAnnotationByClassId(JSON_CLASS, session)
+        ?.labelKey(session, checkGenerateAdapter = false)
+        ?.let(labelKeys::add)
+      visit(supertype)
+    }
+  }
+  visit(this)
+  return labelKeys
 }
 
 context(compatContext: CompatContext)
@@ -679,6 +770,24 @@ private val NESTED_SEALED =
   ClassId.topLevel(FqName("dev.zacsweers.moshix.sealed.annotations.NestedSealed"))
 private val TYPE_LABEL =
   ClassId.topLevel(FqName("dev.zacsweers.moshix.sealed.annotations.TypeLabel"))
+
+/** Types that Moshi writes as a JSON object with arbitrary keys. */
+private val MAP_TYPES = setOf(StandardClassIds.Map, StandardClassIds.MutableMap)
+
+/** Types that Moshi writes as a JSON string, number, boolean, or array. */
+private val NON_OBJECT_TYPES =
+  StandardClassIds.primitiveTypes +
+    StandardClassIds.primitiveArrayTypeByElementType.values +
+    setOf(
+      StandardClassIds.String,
+      StandardClassIds.Array,
+      StandardClassIds.Collection,
+      StandardClassIds.MutableCollection,
+      StandardClassIds.List,
+      StandardClassIds.MutableList,
+      StandardClassIds.Set,
+      StandardClassIds.MutableSet,
+    )
 
 private val GENERATE_ADAPTER = Name.identifier("generateAdapter")
 private val GENERATOR = Name.identifier("generator")

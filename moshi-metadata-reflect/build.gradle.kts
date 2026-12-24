@@ -22,4 +22,6 @@ dependencies {
   testImplementation(libs.assertj)
   testImplementation(libs.junit)
   testImplementation(libs.truth)
+  testImplementation(project(":moshi-sealed:metadata-reflect"))
+  testImplementation(project(":moshi-sealed:runtime"))
 }
